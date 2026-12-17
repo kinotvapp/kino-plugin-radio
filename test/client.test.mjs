@@ -83,3 +83,24 @@ test("a server that stalls times out fast and the call fails over; every request
   assert.ok(Date.now() - t0 < 9000);
   assert.ok(seen.length >= 2 && seen.every((x) => x > 0 && x <= 6000), String(seen));
 });
+
+test("the tags cache is stored with { ttlMs }", async () => {
+  const f = fakeRadio({ stations: [{ stationuuid: "00000001-aaaa-bbbb-cccc-000000000000", name: "R", tags: "salsa", countrycode: "CO", lastcheckok: 1 }] });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  await p.countryTags("CO");
+  assert.ok(p.kino.storage.get("tags1"));
+  const real = Date.now;
+  Date.now = () => real() + 25 * 3600 * 1000;
+  try {
+    assert.equal(p.kino.storage.get("tags1"), null, "expires after 24 h");
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("a call that fails downloads the server list once", async () => {
+  const f = fakeRadio({ fail: { "de1.api.radio-browser.info": 500, "fi1.api.radio-browser.info": 500, "nl1.api.radio-browser.info": 500 }, servers: ["de1.api.radio-browser.info", "fi1.api.radio-browser.info"] });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  await assert.rejects(p.api("stations/search"));
+  assert.equal(f.asked.filter((u) => u.endsWith("/json/servers")).length, 1);
+});

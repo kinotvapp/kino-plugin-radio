@@ -40,8 +40,10 @@
     {
       "key": "about",
       "label": "Kino Radio",
+      "labelEn": "Kino Radio",
       "type": "section",
-      "hint": "Emisoras de radio de todo el mundo, del directorio abierto Radio Browser. Suenan directo desde su emisor: Kino Radio no retransmite nada."
+      "hint": "Emisoras de radio de todo el mundo, del directorio abierto Radio Browser. Suenan directo desde su emisor: Kino Radio no retransmite nada.",
+      "hintEn": "Radio stations from around the world, from the open Radio Browser directory. They play straight from their broadcaster: Kino Radio does not rebroadcast anything."
     },
     {
       "key": "country",

@@ -83,3 +83,21 @@ test("search: items of the play kind, type only a hint; checked", async () => {
   assert.equal(out.items.length, 3);
   assert.ok(out.items.every((i) => i.kind === "music"));
 });
+
+test("genre: the first known genre tag, never a frequency or a place", async () => {
+  const p = await plugin({ fetchImpl: fakeRadio().fetchImpl });
+  const art = (tags, o = {}) => p.itemOf(p.stationOf(raw(1, { tags, ...o }))).artist;
+  assert.equal(art("100.9 fm,news"), "News · Bogotá");
+  assert.equal(art("88.1,acir"), "Bogotá");
+  assert.equal(art("armenian,bogotá,salsa"), "Salsa · Bogotá");
+});
+
+test("Kino's own search falls back to worldwide when the country has none", async () => {
+  const stations = many(3);
+  const f = fakeRadio({ stations });
+  const inner = f.fetchImpl;
+  const p = await plugin({ fetchImpl: async (u, i) => (String(u).includes("countrycode=") && String(u).includes("name=") ? new Response("[]", { headers: { "content-type": "application/json" } }) : inner(u, i)) });
+  const out = await p.search("radio");
+  assert.equal(out.items.length, 3);
+  assert.ok(f.asked.some((u) => u.includes("name=radio") && !u.includes("countrycode=")));
+});

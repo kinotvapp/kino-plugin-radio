@@ -85,3 +85,21 @@ test("playerEvent: st: and live: save the same uuid; others are ignored", async 
   assert.deepEqual(p.historyList().map((h) => h.uuid), [U(1)]);
   assert.equal(p.historyList()[0].name, "Radio 1");
 });
+
+test("similar with only junk tags still returns the country's top", async () => {
+  const stations = Array.from({ length: 10 }, (_, i) => ({ ...raw(i + 1), tags: "100.9 fm,armenian" }));
+  const f = fakeRadio({ stations });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  const r = await ask(p, R(1));
+  assert.ok(r.tracks.length > 0 && r.tracks.every((x) => x.ref !== R(1)));
+  assert.ok(!f.asked.some((u) => u.includes("tag=100.9")), "a junk tag is never asked");
+});
+
+test("similar falls back to the country's top when the genre has nothing new", async () => {
+  const stations = [raw(1), ...Array.from({ length: 5 }, (_, i) => ({ ...raw(i + 2), tags: "other" }))];
+  const f = fakeRadio({ stations });
+  const inner = f.fetchImpl;
+  const p = await plugin({ fetchImpl: async (u, i) => (String(u).includes("tag=salsa") ? new Response(JSON.stringify([stations[0]]), { headers: { "content-type": "application/json" } }) : inner(u, i)) });
+  const r = await ask(p, R(1));
+  assert.ok(r.tracks.length > 0);
+});

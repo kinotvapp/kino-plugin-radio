@@ -18,13 +18,13 @@ const HOUR = 3600 * 1000;
 // ---- 0. storage (safeSet) -------------------------------------------------------------------------------------
 
 // The caches give way first when storage is full; favorites, history and the session never do.
-const CACHE_KEYS = ["ctry1", "tags1", "srv1"];
+const CACHE_KEYS = ["tags1", "srv1"];
 
 // A write that never throws: a full or refused storage must not break a call that already has its answer.
 function safeSet(key, value, ttlMs) {
   for (let i = 0; i <= CACHE_KEYS.length; i++) {
     try {
-      if (ttlMs) kino.storage.set(key, value, ttlMs);
+      if (ttlMs) kino.storage.set(key, value, { ttlMs });
       else kino.storage.set(key, value);
       return true;
     } catch (e) {
@@ -66,8 +66,8 @@ async function serverList() {
   return FALLBACK_SERVERS;
 }
 
-async function pickServer(tried) {
-  const left = (await serverList()).filter((h) => !tried.includes(h));
+function pickServer(tried, servers) {
+  const left = servers.filter((h) => !tried.includes(h));
   const pool = left.length ? left : FALLBACK_SERVERS.filter((h) => !tried.includes(h));
   return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
 }
@@ -82,8 +82,12 @@ async function api(path, params = {}) {
   const tried = [];
   const saved = readJson("srv1");
   let host = saved && HOST_OK.test(String(saved.host)) ? saved.host : null;
+  let servers = null; // the list is downloaded at most once per call
   for (let i = 0; i < ATTEMPTS; i++) {
-    if (!host) host = await pickServer(tried);
+    if (!host) {
+      servers = servers || (await serverList());
+      host = pickServer(tried, servers);
+    }
     if (!host) break;
     try {
       const r = await kino.fetch("https://" + host + "/json/" + path + (query ? "?" + query : ""), { headers: { "User-Agent": "KinoRadio/" + VERSION }, timeoutMs: TIMEOUT_MS });
@@ -123,6 +127,16 @@ function t(key, vars) {
 // ---- 3. stations (filters, mapping) ---------------------------------------------------------------------------
 
 const FALLBACK_TAGS = ["salsa", "vallenato", "rock", "pop", "news", "classical", "jazz", "reggaeton"];
+
+// The genres a station's tag can name. Radio Browser sorts tags alphabetically, so tags[0] is often a frequency, city or network.
+const GENRES = new Set(["news", "talk", "sports", "salsa", "vallenato", "rock", "pop", "jazz", "classical", "reggaeton", "cumbia", "merengue", "bachata", "tropical", "latin", "electronic", "hiphop", "hip hop", "oldies", "christian", "folk", "country", "blues", "reggae", "rumba", "ranchera", "regional mexican", "music", "dance", "house", "techno", "metal", "punk", "indie", "alternative", "r&b", "soul", "funk", "gospel", "religion", "culture", "world", "tango", "bolero", "mariachi", "norteña", "banda", "urbano", "latin pop", "adult contemporary", "hits", "top 40", "variety", "classic rock", "lounge", "chillout", "ambient", "kids", "education", "public radio"]);
+
+// The first tag that is a known genre (the fixed list or the country's cached genres), or "".
+function pickGenre(tags) {
+  const cached = readJson("tags1");
+  const extra = cached && Array.isArray(cached.tags) ? cached.tags : [];
+  return (tags || []).find((g) => GENRES.has(g) || extra.includes(g)) || "";
+}
 
 const isSoma = (r) => [r.url, r.url_resolved, r.homepage].some((u) => String(u || "").toLowerCase().includes("somafm.com"));
 
@@ -212,7 +226,8 @@ function countryName(cc) {
 
 // A Station as a Kino item: "genre · city or country". The same station is st:<uuid> here and live:<uuid> in channels.
 function itemOf(station, kind = PLAY_KIND) {
-  const genre = station.tags[0] ? station.tags[0][0].toUpperCase() + station.tags[0].slice(1) : "";
+  const g = pickGenre(station.tags);
+  const genre = g ? g[0].toUpperCase() + g.slice(1) : "";
   const place = station.state || station.countrycode;
   const item = { id: station.uuid, ref: (kind === "live" ? "live:" : "st:") + station.uuid, kind, title: station.name };
   const artist = [genre, place].filter(Boolean).join(" · ");
@@ -229,7 +244,8 @@ async function favoriteStations() {
 export async function search(query) {
   const text = String((query && typeof query === "object" ? query.q : query) || "").trim();
   if (!text) return { items: [] };
-  const found = await searchStations(text, { countrycode: countryOf(kino.config, kino.lang) });
+  let found = await searchStations(text, { countrycode: countryOf(kino.config, kino.lang) });
+  if (!found.length) found = await searchStations(text);
   return { items: found.map((s) => itemOf(s)) };
 }
 
@@ -427,7 +443,10 @@ export async function upNext({ current } = {}) {
     if (kino.config.get("autoplay") === false) return { tracks: [] };
     const { station } = await rawByUuid(uuid);
     const skip = new Set([uuid, ...(mine ? s.uuids : []), ...historyList().map((h) => h.uuid)]);
-    const similar = (await topStations({ countrycode: station.countrycode || undefined, tag: station.tags[0], limit: 60 })).filter((x) => !skip.has(x.uuid));
+    const cc = station.countrycode || undefined;
+    const tag = pickGenre(station.tags) || undefined;
+    let similar = (await topStations({ countrycode: cc, tag, limit: 60 })).filter((x) => !skip.has(x.uuid));
+    if (!similar.length && tag) similar = (await topStations({ countrycode: cc, limit: 60 })).filter((x) => !skip.has(x.uuid));
     if (!similar.length) return { tracks: [] };
     return deliver(similar.slice(0, UPNEXT_MAX), { kind: "radio", uuids: mine ? s.uuids : [uuid], pending: [], seed: uuid, at: Date.now() });
   } catch (e) {
@@ -477,7 +496,7 @@ function look(c) {
 }
 
 const slim = (s) => {
-  const out = { uuid: s.uuid, name: String(s.name).slice(0, 80), tags: s.tags && s.tags[0] ? [String(s.tags[0]).slice(0, 20)] : [] };
+  const out = { uuid: s.uuid, name: String(s.name).slice(0, 80), tags: pickGenre(s.tags) ? [pickGenre(s.tags).slice(0, 20)] : [] };
   const place = s.state || s.countrycode;
   if (place) out.state = String(place).slice(0, 40);
   if (typeof s.logo === "string" && s.logo.length <= 300) out.logo = s.logo;
@@ -540,7 +559,7 @@ async function openDial(state, cc, genre) {
 
 // Explorar: pages of 50 (offset in the state), deduped, at most EXPLORE_MAX held so the state stays small.
 const EXPLORE_PAGE = 50;
-const EXPLORE_MAX = 200;
+const EXPLORE_MAX = 120; // rows drawn stay under Kino's 600-node screen limit
 const EXPLORE_BYTES = 24000;
 async function loadExplore(cc, genre, prev) {
   const offset = prev ? prev.offset : 0;
@@ -604,12 +623,25 @@ export async function screenEvent(ev) {
   return { ...(r || {}), ui: LOADED };
 }
 
+async function runSearch(state, text) {
+  try {
+    let list = (await searchStations(text, { countrycode: ccOf(state) })).slice(0, DIAL_SIZE).map(slim);
+    const world = !list.length;
+    if (world) list = (await searchStations(text)).slice(0, DIAL_SIZE).map(slim);
+    return { state: { tab: "search", results: { q: text, list, ...(world && list.length ? { world: true } : {}) } } };
+  } catch (err) {
+    kino.log("search failed: " + (err && err.message));
+    return { state: { tab: "search", results: { q: text, list: [], failed: true } } };
+  }
+}
+
 async function handleEvent(ev) {
   const e = ev && typeof ev === "object" ? ev : {};
   const state = e.state && typeof e.state === "object" ? e.state : {};
   switch (e.name) {
     case "open":
     case "retry":
+      if (state.tab === "search" && state.results && state.results.q) return runSearch(state, state.results.q);
       if (state.tab === "explore" && state.explore && state.explore.error) return openExplore(state, state.explore.genre, state.explore.list.length ? state.explore : null);
       return openDial(state, ccOf(state), state.error ? "" : state.genre);
     case "tab": {
@@ -655,16 +687,7 @@ async function handleEvent(ev) {
     }
     case "search": {
       const text = typedText(e);
-      if (!text) return null;
-      try {
-        let list = (await searchStations(text, { countrycode: ccOf(state) })).slice(0, DIAL_SIZE).map(slim);
-        const world = !list.length;
-        if (world) list = (await searchStations(text)).slice(0, DIAL_SIZE).map(slim);
-        return { state: { tab: "search", results: { q: text, list, ...(world && list.length ? { world: true } : {}) } } };
-      } catch (err) {
-        kino.log("search failed: " + (err && err.message));
-        return { state: { tab: "search", results: { q: text, list: [], failed: true } } };
-      }
+      return text ? runSearch(state, text) : null;
     }
     case "fav":
     case "unfav": {
@@ -699,8 +722,8 @@ const pinInvite = () => ({ type: "Column", key: "pin", background: "surfaceVaria
   ] },
 ] });
 
-const retryCard = () => ({ type: "Column", key: "failed", gap: 12, crossAxisAlignment: "center", padding: 16, children: [
-  { type: "errorState", key: "failedState", icon: "warning", ...tw("No pudimos cargar las emisoras", "We couldn't load the stations", "title"), ...tw("Revisa tu conexión e inténtalo otra vez.", "Check your connection and try again.") },
+const retryCard = (searching) => ({ type: "Column", key: "failed", gap: 12, crossAxisAlignment: "center", padding: 16, children: [
+  { type: "errorState", key: "failedState", icon: "warning", ...(searching ? tw("No pudimos buscar", "We couldn't search", "title") : tw("No pudimos cargar las emisoras", "We couldn't load the stations", "title")), ...tw("Revisa tu conexión e inténtalo otra vez.", "Check your connection and try again.") },
   { type: "ElevatedButton", key: "failedRetry", icon: "refresh", ...tw("Reintentar", "Try again", "labelText"), onPressed: press("retry") },
 ] });
 
@@ -723,8 +746,8 @@ function stationCards(prefix, list, listName, L) {
   for (let r = 0; r < list.length; r += 6) {
     rows.push({ type: "SingleChildScrollView", key: `${prefix}-rail-${r / 6}`, direction: "horizontal", gap: 16, children: list.slice(r, r + 6).map((s, j) => {
       const i = r + j;
-      const item = { id: ID_OK.test(s.uuid) ? s.uuid : `st${i}`, ref: "st:" + s.uuid, title: s.name, kind: "music" };
-      if (typeof s.logo === "string" && /^https:\/\//i.test(s.logo)) item.poster = s.logo;
+      const item = { ...itemOf(s, PLAY_KIND), id: ID_OK.test(s.uuid) ? s.uuid : `st${i}` };
+      if (!/^https:\/\//i.test(String(item.poster || ""))) delete item.poster;
       return { type: "titleCard", key: `${prefix}-card-${i}`, size: "medium", item, onTap: { event: "play", arg: `${listName}:${i}` }, onLongPress: { event: isFav(s.uuid) ? "unfav" : "fav", arg: s.uuid },
         ...(L.focus ? { focusData: { ...tw(s.name, s.name, "title"), ...tw(subOf(s), subOf(s), "subtitle") } } : {}) };
     }) });
@@ -746,7 +769,8 @@ const genreChips = (state, genre = state.genre) => ({ type: "Chips", key: "genre
 ] });
 
 function liveCard(state) {
-  const s = historyList()[0] || (state.dial && state.dial[0]);
+  const h = historyList()[0];
+  const s = h ? slim(h) : state.dial && state.dial[0];
   if (!s) return null;
   return { type: "Row", key: "live", gap: 12, crossAxisAlignment: "center", padding: 16, radius: "large", background: "primaryContainer", children: [
     avatar("live-av", s, 28),
@@ -789,7 +813,10 @@ function dialBody(state, L) {
     liveCard(state),
     dialCard(state),
     genreChips(state),
-    heading("topTitle", "Las más escuchadas", "Most listened"),
+    { type: "Row", key: "topHead", crossAxisAlignment: "center", children: [
+      { ...heading("topTitle", "Las más escuchadas", "Most listened"), flex: 1 },
+      { type: "TextButton", key: "topAll", ...tw("Ver todas", "See all", "labelText"), onPressed: press("tab", "explore") },
+    ] },
     ...stationRows("top", state.dial.slice(0, TOP_SIZE), "dial", L),
     ...(!L.tv && !pinAsked() ? [pinInvite()] : []),
   ].filter(Boolean);
@@ -814,7 +841,9 @@ function favsBody(L) {
   const list = favList();
   const title = heading("favsTitle", "Favoritas", "Favorites");
   if (!list.length) return [title, { type: "emptyState", key: "favsEmpty", icon: "heart", ...tw("Aún no tienes favoritas", "No favorites yet", "title"), ...tw("Toca el corazón de una emisora para guardarla.", "Tap a station's heart to save it.") }];
-  return [title, ...stationRows("fav", list, "favs", L)];
+  const shown = list.slice(0, EXPLORE_MAX);
+  return [title, ...stationRows("fav", shown, "favs", L),
+    ...(list.length > shown.length ? [{ type: "Text", key: "favsMore", style: "caption", color: "muted", ...tw(`y ${list.length - shown.length} más`, `and ${list.length - shown.length} more`) }] : [])];
 }
 
 function searchBody(state, L) {
@@ -824,7 +853,7 @@ function searchBody(state, L) {
     { type: "TextField", key: "q", kind: "search", maxLength: 200, ...tw("Nombre de la emisora", "Station name", "hintText"), onSubmitted: press("search") },
   ];
   if (!r) return out;
-  if (r.failed) return [...out, retryCard()];
+  if (r.failed) return [...out, retryCard(true)];
   if (!r.list.length) return [...out, { type: "emptyState", key: "noResults", icon: "search", ...tw("Sin resultados", "No results", "title"), ...tw("Prueba con otro nombre.", "Try another name.") }];
   return [...out,
     ...(r.world ? [{ type: "Text", key: "worldNote", style: "caption", color: "muted", ...tw("No hay en tu país; estas son de todo el mundo.", "None in your country; these are from around the world.") }] : []),

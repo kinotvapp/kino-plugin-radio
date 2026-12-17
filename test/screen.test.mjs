@@ -309,3 +309,53 @@ test("Explorar keeps the whole state under Kino's limit even with 300-char logos
   }
   assert.equal(st.explore.more, false);
 });
+
+// ---- final review fixes ----
+
+test("Explorar and Favoritas at their cap keep the NavigationBar and Cargar más (600-node limit)", async () => {
+  const t = await setup({ stations: many(200) });
+  const opened = (await t.send("open")).answer.state;
+  let ex = (await t.send("tab", { arg: "explore", state: state(opened) })).answer.state;
+  for (let i = 0; i < 4 && ex.explore.more; i++) ex = (await t.send("more", { state: state({ ...opened, ...ex }) })).answer.state;
+  assert.equal(ex.explore.list.length, 120);
+  const e = await t.draw({ state: state({ ...opened, ...ex }) });
+  assert.deepEqual(e.dropped, []);
+  assert.ok(e.tree.bottomBar);
+  const favs = Array.from({ length: 150 }, (_, i) => ({ uuid: U(i + 1), name: "Radio " + (i + 1), tags: ["salsa"], state: "Bogotá" }));
+  t.kino.storage.set("fav1", JSON.stringify(favs));
+  const f = await t.draw({ state: state({ ...opened, tab: "favs" }) });
+  assert.deepEqual(f.dropped, []);
+  assert.ok(f.tree.bottomBar);
+  assert.ok(has(f.tree, /y 30 más/));
+});
+
+test("Reintentar after a failed search retries the search", async () => {
+  const t = await setup();
+  const opened = (await t.send("open")).answer.state;
+  const failed = state({ ...opened, tab: "search", results: { q: "radio", list: [], failed: true } });
+  const card = await t.draw({ state: failed });
+  assert.ok(has(card.tree, /No pudimos buscar/));
+  const r = await t.send("retry", { state: failed });
+  assert.deepEqual(r.dropped, []);
+  assert.equal(r.answer.state.tab, "search");
+  assert.equal(r.answer.state.results.q, "radio");
+  assert.ok(r.answer.state.results.list.length > 0);
+});
+
+test("Ver todas sits by Las más escuchadas and opens Explorar", async () => {
+  const t = await setup();
+  const opened = (await t.send("open")).answer.state;
+  const d = await t.draw({ state: state(opened) });
+  const b = find(d.tree, (n) => n.key === "topAll");
+  assert.equal(b.length, 1);
+  assert.ok(has(d.tree, /Ver todas/));
+  assert.ok(has((await t.draw({ lang: "en", state: state(opened) })).tree, /See all/));
+  assert.equal((await t.send("tab", { arg: "explore", state: state(opened) })).answer.state.tab, "explore");
+});
+
+test("EN VIVO shows the place of a history station even when the state is empty", async () => {
+  const t = await setup();
+  t.kino.storage.set("hist1", JSON.stringify([{ uuid: U(1), name: "Hist", tags: ["news"], countrycode: "CO", hls: false, votes: 0, clicks: 0 }]));
+  const d = await t.draw({ state: state({ tab: "dial", dial: [{ uuid: U(2), name: "Radio 2", tags: [] }], cc: "CO" }) });
+  assert.ok(has(d.tree, /News · CO/));
+});
