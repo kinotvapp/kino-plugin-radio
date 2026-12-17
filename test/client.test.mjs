@@ -104,3 +104,16 @@ test("a call that fails downloads the server list once", async () => {
   await assert.rejects(p.api("stations/search"));
   assert.equal(f.asked.filter((u) => u.endsWith("/json/servers")).length, 1);
 });
+
+test("genres come only from the known list", async () => {
+  const mk = (i, tags) => ({ stationuuid: "0000000" + i + "-aaaa-bbbb-cccc-000000000000", name: "R" + i, tags, countrycode: "MX", lastcheckok: 1 });
+  const tags = "estación,radio,moi merino,música,entretenimiento,méxico,español,salsa,pop";
+  const f = fakeRadio({ stations: [mk(1, tags), mk(2, tags)] });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  const got = await p.countryTags("MX");
+  assert.deepEqual(got.slice(0, 2).sort(), ["pop", "salsa"]);
+  for (const g of got) assert.ok(["salsa", "pop", "vallenato", "rock", "news", "classical", "jazz", "reggaeton"].includes(g), g);
+  assert.equal(got.length, 8);
+  const it = p.itemOf(p.stationOf({ ...mk(3, "radio,estación,pop"), state: "X" }));
+  assert.equal(it.artist, "Pop · X");
+});

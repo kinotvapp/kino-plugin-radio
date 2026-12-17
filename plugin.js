@@ -129,14 +129,10 @@ function t(key, vars) {
 const FALLBACK_TAGS = ["salsa", "vallenato", "rock", "pop", "news", "classical", "jazz", "reggaeton"];
 
 // The genres a station's tag can name. Radio Browser sorts tags alphabetically, so tags[0] is often a frequency, city or network.
-const GENRES = new Set(["news", "talk", "sports", "salsa", "vallenato", "rock", "pop", "jazz", "classical", "reggaeton", "cumbia", "merengue", "bachata", "tropical", "latin", "electronic", "hiphop", "hip hop", "oldies", "christian", "folk", "country", "blues", "reggae", "rumba", "ranchera", "regional mexican", "music", "dance", "house", "techno", "metal", "punk", "indie", "alternative", "r&b", "soul", "funk", "gospel", "religion", "culture", "world", "tango", "bolero", "mariachi", "norteña", "banda", "urbano", "latin pop", "adult contemporary", "hits", "top 40", "variety", "classic rock", "lounge", "chillout", "ambient", "kids", "education", "public radio"]);
+const GENRES = new Set(["news", "talk", "sports", "salsa", "vallenato", "rock", "pop", "jazz", "classical", "reggaeton", "cumbia", "merengue", "bachata", "tropical", "latin", "electronic", "hiphop", "hip hop", "oldies", "christian", "folk", "country", "blues", "reggae", "rumba", "ranchera", "regional mexican", "dance", "house", "techno", "metal", "punk", "indie", "alternative", "r&b", "soul", "funk", "gospel", "religion", "culture", "world", "tango", "bolero", "mariachi", "norteña", "banda", "urbano", "latin pop", "adult contemporary", "hits", "top 40", "variety", "classic rock", "lounge", "chillout", "ambient", "kids", "education", "public radio"]);
 
-// The first tag that is a known genre (the fixed list or the country's cached genres), or "".
-function pickGenre(tags) {
-  const cached = readJson("tags1");
-  const extra = cached && Array.isArray(cached.tags) ? cached.tags : [];
-  return (tags || []).find((g) => GENRES.has(g) || extra.includes(g)) || "";
-}
+// The first tag that is a known genre, or "". The known list is the only source of genres.
+const pickGenre = (tags) => (tags || []).find((g) => GENRES.has(g)) || "";
 
 const isSoma = (r) => [r.url, r.url_resolved, r.homepage].some((u) => String(u || "").toLowerCase().includes("somafm.com"));
 
@@ -182,7 +178,7 @@ async function countryTags(countrycode) {
   if (cached && cached.cc === countrycode && Array.isArray(cached.tags) && cached.tags.length) return cached.tags;
   const count = new Map();
   for (const s of await topStations({ countrycode, limit: 60 })) {
-    for (const g of new Set(s.tags)) if (g.length <= 20 && !/\d/.test(g)) count.set(g, (count.get(g) || 0) + 1);
+    for (const g of new Set(s.tags)) if (GENRES.has(g)) count.set(g, (count.get(g) || 0) + 1);
   }
   const own = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g);
   const tags = [...new Set([...own, ...FALLBACK_TAGS])].slice(0, 8);
@@ -496,7 +492,8 @@ function look(c) {
 }
 
 const slim = (s) => {
-  const out = { uuid: s.uuid, name: String(s.name).slice(0, 80), tags: pickGenre(s.tags) ? [pickGenre(s.tags).slice(0, 20)] : [] };
+  const g = pickGenre(s.tags);
+  const out = { uuid: s.uuid, name: String(s.name).slice(0, 80), tags: g ? [g.slice(0, 20)] : [] };
   const place = s.state || s.countrycode;
   if (place) out.state = String(place).slice(0, 40);
   if (typeof s.logo === "string" && s.logo.length <= 300) out.logo = s.logo;
