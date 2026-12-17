@@ -47,7 +47,8 @@ plugins que hoy leen el HTML de sitios ajenos (Online Radio Box, Zeno FM).
 
 - **API de Radio Browser**:
   - **Servidores:** la regla oficial es descubrirlos por DNS, pero un plugin no puede consultar DNS. Hay que pedir la lista de
-    servidores en `https://all.api.radio-browser.info/json/servers`. Si falla, se usa una lista fija de espejos
+    servidores en `https://all.api.radio-browser.info/json/servers`. Viene una entrada por IP (IPv4 e IPv6), así que se
+    quitan los nombres repetidos. Si falla, se usa una lista fija de espejos
     (`de1`, `fi1`, `nl1`…), elegida al azar y guardada en `kino.storage`.
   - **User-Agent:** se manda uno propio y descriptivo, `KinoRadio/<versión>`.
   - **Clics:** al reproducir se avisa el clic con `GET /json/url/{stationuuid}`, que además devuelve la URL de la emisora.
@@ -60,11 +61,12 @@ plugins que hoy leen el HTML de sitios ajenos (Online Radio Box, Zeno FM).
     `language`) **los verifica el builder** contra la API real.
 - **Hosts de Kino**:
   - **`hosts`**: `api.radio-browser.info` y `*.api.radio-browser.info`.
-  - **Streams desde cualquier servidor**:
-    - `streamHosts: "any"`, para la música;
-    - `liveStreamHosts: "any"`, para los canales.
-    - Los dos piden un permiso en rojo al instalar.
-    - Permiten `http`, que muchas emisoras usan.
+  - **Streams desde cualquier servidor**: basta **`streamHosts: "any"`**, un solo permiso en rojo al instalar.
+    - Sirve también para la música: en el código de Kino, `PluginContentSource.streamHostsFor` da «cualquier host público»
+      a toda ref que no sea `live` cuando el reproductor la pide y el permiso está aprobado.
+    - Sirve también para los canales: la misma función acepta `liveStreamHostsAny || streamHostsAny`.
+    - No hace falta `liveStreamHosts`.
+    - Permite `http` y `https` (GUIDE, «Playing from any server»).
   - **Logos (`favicon`)**: una pantalla de Kino puede mostrar imágenes de cualquier `https` público sin declararlo, y `http`
     solo si `kino.screen.httpImages` lo permite. El avatar con iniciales cubre el logo que falte o falle.
 - **Kino**:
@@ -98,7 +100,7 @@ Para la cara se consideraron tres opciones:
 ### Manifiesto
 
 - **Identidad:** `id: "kino-radio"`, `name: "Kino Radio"`, `version: "1.0.0"`, `apiVersion: 35`.
-- **Capacidades:** `search`, `home`, `browse`, `episodes`, `resolve`, `channels`, `screen` y `queue`.
+- **Capacidades:** `search`, `home`, `browse`, `episodes`, `resolve`, `channels`, `screen` y `queue`, más `streamHosts: "any"`.
   - Sin `download`: una emisora no se descarga.
 - **Categoría:** `categories: ["radio"]`.
 - **Pantalla (`screen`):** `{ label: "Kino Radio", icon: <radio o el más cercano de la tabla>, menuOpens: "screen",
@@ -118,10 +120,18 @@ Para la cara se consideraron tres opciones:
     `{ url, mime }`.
     - El `mime` se deduce del `codec`: mp3 → `audio/mpeg`, AAC → `audio/aac` y HLS → `application/x-mpegURL`.
     - Si la URL no responde, se intenta con `url_resolved` del registro.
-  - **Hay que comprobar antes de construir** (lo verifica el builder en el kit y, si se puede, en un aparato) que el
-    reproductor de música de Kino acepta un stream sin fin, sin duración. Si no lo acepta, la pantalla usa `kind: "live"`
-    como plan B.
-- **Como canal:** el mismo `ref` en `channels`, con `kind: "live"`.
+  - **Stream sin fin en el reproductor de música:** ExoPlayer reproduce un mp3/AAC sin duración, pero la interfaz de música
+    de Kino no se ha probado con uno.
+    - **Decisión:** se construye con `music` como camino por defecto, y una sola constante en el código cambia la pantalla
+      a `live`.
+    - Antes de publicar, el dueño lo prueba en un aparato. Si se ve mal, se cambia la constante y se publica con `live`.
+    - Las pruebas cubren los dos valores.
+- **Una emisora, dos refs:** la identidad guardada (favoritas, historial, sesión) es **siempre el `uuid`**. El tipo se
+  decide al reproducir:
+  - desde la pantalla suena como `music` con `ref: "st:<uuid>"`;
+  - desde En vivo suena como canal con `ref: "live:<uuid>"`.
+  - `trackChanged` y las favoritas extraen el uuid de cualquiera de los dos.
+- **Como canal:** `kind: "live"` en `channels`.
   - Si `resolve` necesita distinguir el camino, el canal usa `ref: "live:<uuid>"`.
   - Mismo esquema que Online Radio Box (`C:\dev\kino-plugin-onlineradiobox`), que sirve de modelo para `channels`.
 
@@ -211,7 +221,10 @@ Todas las escrituras pasan por un `safeSet` que nunca lanza, y la caché es lo p
 - `id` `kino-radio` y repo `kinotvapp/kino-plugin-radio`.
 - El dial con las 25 más escuchadas; el que reproduce es el botón «Escuchar», no el movimiento.
 - Sin ClaudIA ni descargas en la 1.0.
-- Antes de construir hay que probar que el reproductor de música acepta un stream sin fin. Si falla, la pantalla usa `live`.
+- Se construye con `music` por defecto y una constante cambia a `live`. Si el reproductor de música se ve mal con un
+  stream sin fin, el dueño cambia la constante antes de publicar.
+- La identidad de una emisora es el uuid. Las refs `st:` (música) y `live:` (canal) salen de él.
+- Un solo permiso rojo (`streamHosts: "any"`), porque cubre la música y los canales.
 - Un servidor de Radio Browser elegido al azar y guardado, con cambio automático si falla.
 - `autoplay` encendido por defecto, como en Archive Music.
 
