@@ -1,0 +1,30 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { root, validate } from "./harness.mjs";
+
+test("the manifest is Kino Radio 1.0.0 at apiVersion 35, radio category, screen and queue", async () => {
+  const r = await validate(root);
+  assert.deepEqual(r.problems, []);
+  const m = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+  assert.equal(m.id, "kino-radio");
+  assert.equal(m.name, "Kino Radio");
+  assert.equal(m.version, "1.0.0");
+  assert.equal(m.apiVersion, 35);
+  assert.deepEqual(m.categories, ["radio"]);
+  assert.deepEqual(m.hosts, ["api.radio-browser.info", "*.api.radio-browser.info"]);
+  assert.equal(m.streamHosts, "any");
+  assert.equal(m.liveStreamHosts, undefined);
+  assert.deepEqual(m.capabilities, ["search", "home", "browse", "episodes", "resolve", "channels", "screen", "queue"]);
+  assert.deepEqual(m.screen.opensFrom, ["menu", "settings"]);
+  assert.equal(m.screen.menuOpens, "screen");
+  assert.equal(m.screen.settingsButton.label, "Abrir Kino Radio");
+  assert.equal(m.screen.settingsButton.labelEn, "Open Kino Radio");
+  assert.deepEqual(m.theme, { background: "#0D1020", surface: "#151A30", accent: "#FF7A1A", onAccent: "#2A1300", highlight: "#F4EEE4" });
+  const country = m.settings.find((s) => s.key === "country");
+  assert.equal(country.type, "select");
+  assert.equal(country.default, "auto");
+  assert.equal(m.settings.find((s) => s.key === "autoplay").default, true);
+  assert.equal(m.settings.find((s) => s.key === "autoplay").type, "toggle");
+});

@@ -1,0 +1,132 @@
+{
+  "id": "kino-radio",
+  "name": "Kino Radio",
+  "version": "1.0.0",
+  "apiVersion": 35,
+  "entry": "plugin.js",
+  "description": "Radio en vivo de todo el mundo: miles de emisoras gratis, por país y género, con el directorio abierto Radio Browser",
+  "author": "kinotvapp",
+  "homepage": "https://github.com/kinotvapp/kino-plugin-radio",
+  "categories": [
+    "radio"
+  ],
+  "hosts": [
+    "api.radio-browser.info",
+    "*.api.radio-browser.info"
+  ],
+  "streamHosts": "any",
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "episodes",
+    "resolve",
+    "channels",
+    "screen",
+    "queue"
+  ],
+  "color": "#FF7A1A",
+  "theme": {
+    "background": "#0D1020",
+    "surface": "#151A30",
+    "accent": "#FF7A1A",
+    "onAccent": "#2A1300",
+    "highlight": "#F4EEE4"
+  },
+  "debug": false,
+  "telemetry": true,
+  "settings": [
+    {
+      "key": "about",
+      "label": "Kino Radio",
+      "type": "section",
+      "hint": "Emisoras de radio de todo el mundo, del directorio abierto Radio Browser. Suenan directo desde su emisor: Kino Radio no retransmite nada."
+    },
+    {
+      "key": "country",
+      "label": "País",
+      "labelEn": "Country",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automático",
+          "labelEn": "Automatic"
+        },
+        {
+          "value": "CO",
+          "label": "Colombia",
+          "labelEn": "Colombia"
+        },
+        {
+          "value": "MX",
+          "label": "México",
+          "labelEn": "Mexico"
+        },
+        {
+          "value": "AR",
+          "label": "Argentina",
+          "labelEn": "Argentina"
+        },
+        {
+          "value": "ES",
+          "label": "España",
+          "labelEn": "Spain"
+        },
+        {
+          "value": "CL",
+          "label": "Chile",
+          "labelEn": "Chile"
+        },
+        {
+          "value": "PE",
+          "label": "Perú",
+          "labelEn": "Peru"
+        },
+        {
+          "value": "VE",
+          "label": "Venezuela",
+          "labelEn": "Venezuela"
+        },
+        {
+          "value": "EC",
+          "label": "Ecuador",
+          "labelEn": "Ecuador"
+        },
+        {
+          "value": "US",
+          "label": "Estados Unidos",
+          "labelEn": "United States"
+        },
+        {
+          "value": "BR",
+          "label": "Brasil",
+          "labelEn": "Brazil"
+        }
+      ]
+    },
+    {
+      "key": "autoplay",
+      "label": "Seguir con emisoras parecidas",
+      "labelEn": "Keep playing similar stations",
+      "type": "toggle",
+      "default": true,
+      "hint": "Al terminar la lista, seguir con emisoras parecidas",
+      "hintEn": "When the list ends, keep playing similar stations"
+    }
+  ],
+  "screen": {
+    "label": "Kino Radio",
+    "icon": "music",
+    "menuOpens": "screen",
+    "opensFrom": [
+      "menu",
+      "settings"
+    ],
+    "settingsButton": {
+      "label": "Abrir Kino Radio",
+      "labelEn": "Open Kino Radio"
+    }
+  }
+}
