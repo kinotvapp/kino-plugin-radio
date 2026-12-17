@@ -81,6 +81,8 @@ test("the home-screen card shows on a phone, once; the TV never gets it", async 
   const first = await t.draw({ state: state(opened) });
   assert.ok(has(first.tree, /Agrega Kino Radio a tu pantalla de inicio/));
   assert.ok(has((await t.draw({ lang: "en", state: state(opened) })).tree, /Add Kino Radio to your home screen/));
+  const js = JSON.stringify(first.tree);
+  assert.ok(js.indexOf('"key":"pin"') >= 0 && js.indexOf('"key":"pin"') < js.indexOf('"key":"live"'), "pin card comes before the live card");
   assert.ok(!has((await t.draw({ device: "tv", state: state(opened) })).tree, /pantalla de inicio/));
   const no = await t.send("pinNo", { state: state(opened) });
   assert.deepEqual(no.dropped, []);

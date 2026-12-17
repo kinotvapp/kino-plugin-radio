@@ -7,7 +7,7 @@
 // Declared hosts: api.radio-browser.info and *.api.radio-browser.info (a wildcard does not cover its own bare domain).
 // Skeleton: every export answers empty until its task fills it in.
 
-const VERSION = "1.0.0"; // the manifest's version, sent in the User-Agent
+const VERSION = "1.0.1"; // the manifest's version, sent in the User-Agent
 const DISCOVERY = "https://all.api.radio-browser.info/json/servers";
 const FALLBACK_SERVERS = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info", "nl1.api.radio-browser.info"];
 const HOST_OK = /^[a-z0-9-]+\.api\.radio-browser\.info$/;
@@ -817,6 +817,7 @@ function dialBody(state, L) {
   if (!Array.isArray(state.dial)) return [skeletons()];
   if (!state.dial.length) return [genreChipsIf(state), emptyCard(state.genre)].filter(Boolean);
   return [
+    ...(!L.tv && !pinAsked() ? [pinInvite()] : []),
     liveCard(state),
     dialCard(state),
     genreChips(state),
@@ -825,7 +826,6 @@ function dialBody(state, L) {
       { type: "TextButton", key: "topAll", ...tw("Ver todas", "See all", "labelText"), onPressed: press("tab", "explore") },
     ] },
     ...stationRows("top", state.dial.slice(0, TOP_SIZE), "dial", L),
-    ...(!L.tv && !pinAsked() ? [pinInvite()] : []),
   ].filter(Boolean);
 }
 const genreChipsIf = (state) => (state.genre ? genreChips(state) : null);
