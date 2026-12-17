@@ -1,0 +1,69 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fakeRadio, plugin, rejection } from "./harness.mjs";
+
+const raw = (o = {}) => ({ stationuuid: "u1", name: " Radio Uno ", url: "http://a/s", url_resolved: "http://a/s", homepage: "https://uno.fm", favicon: "https://uno.fm/l.png", tags: " salsa, ,Rock ,pop", countrycode: "CO", state: "Bogotá", codec: "AAC+", bitrate: 64, hls: 0, lastcheckok: 1, clickcount: 9, votes: 3, ...o });
+
+test("duplicated servers are removed and the chosen one is stored", async () => {
+  const f = fakeRadio({ servers: ["de1.api.radio-browser.info", "de1.api.radio-browser.info", "fi1.api.radio-browser.info"], stations: [raw()] });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  assert.equal((await p.topStations({ countrycode: "CO", limit: 5, offset: 0 })).length, 1);
+  assert.ok(JSON.parse(p.kino.storage.get("srv1")).host.endsWith(".api.radio-browser.info"));
+});
+
+test("a failed stored server moves on to the next one", async () => {
+  const f = fakeRadio({ stations: [raw()], fail: { "de1.api.radio-browser.info": 503 } });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  p.kino.storage.set("srv1", JSON.stringify({ host: "de1.api.radio-browser.info", at: 1 }));
+  const r = await p.topStations({ countrycode: "CO", limit: 5, offset: 0 });
+  assert.equal(r.length, 1);
+  assert.notEqual(JSON.parse(p.kino.storage.get("srv1")).host, "de1.api.radio-browser.info");
+});
+
+test("when every server fails: unavailable, no domain in the sentence", async () => {
+  const bad = { "all.api.radio-browser.info": "network", "de1.api.radio-browser.info": "network", "fi1.api.radio-browser.info": 500, "nl1.api.radio-browser.info": "network" };
+  const p = await plugin({ fetchImpl: fakeRadio({ fail: bad }).fetchImpl });
+  const e = await rejection(p.topStations({ countrycode: "CO", limit: 5, offset: 0 }));
+  assert.equal(e.code, "unavailable");
+  assert.doesNotMatch(e.userMessage || e.message, /radio-browser|\.info/i);
+});
+
+test("broken and SomaFM stations are filtered; tags split and cleaned", async () => {
+  const f = fakeRadio({ stations: [raw(), raw({ stationuuid: "u2", lastcheckok: 0 }), raw({ stationuuid: "u3", homepage: "https://somafm.com/x" }), raw({ stationuuid: "", name: "x" }), raw({ stationuuid: "u5", name: "  " })] });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  const r = await p.topStations({ countrycode: "CO", tag: "salsa", limit: 5, offset: 0 });
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0].tags, ["salsa", "rock", "pop"]);
+  assert.equal(r[0].name, "Radio Uno");
+  assert.equal(r[0].hls, false);
+  assert.equal(r[0].clicks, 9);
+  assert.equal(p.stationOf(raw({ stationuuid: "z", url: "https://x.somafm.com/a" })), null);
+  assert.match(f.asked.find((u) => u.includes("/stations/search")), /hidebroken=true.*|order=clickcount/);
+});
+
+test("the User-Agent is sent", async () => {
+  const f = fakeRadio({ stations: [] });
+  const p = await plugin({ fetchImpl: f.fetchImpl });
+  await p.searchStations("salsa", {});
+  assert.ok(f.headers.length > 0);
+  assert.ok(f.headers.every((h) => /^KinoRadio\/\d/.test(h["User-Agent"])));
+});
+
+test("countryTags falls back to the default list and caches", async () => {
+  const p = await plugin({ fetchImpl: fakeRadio({ stations: [] }).fetchImpl });
+  assert.deepEqual(await p.countryTags("CO"), ["salsa", "vallenato", "rock", "pop", "news", "classical", "jazz", "reggaeton"]);
+  const f = fakeRadio({ stations: [raw({ tags: "salsa,rock" }), raw({ tags: "rock" })] });
+  const q = await plugin({ fetchImpl: f.fetchImpl });
+  assert.deepEqual((await q.countryTags("CO"))[0], "rock");
+  const n = f.asked.length;
+  await q.countryTags("CO");
+  assert.equal(f.asked.length, n);
+});
+
+test("countryOf: es-CO, en without region, and a fixed country", async () => {
+  const p = await plugin({ fetchImpl: fakeRadio().fetchImpl });
+  const cfg = (v) => ({ get: () => v });
+  assert.equal(p.countryOf(cfg("auto"), "es-CO"), "CO");
+  assert.equal(p.countryOf(cfg("auto"), "en"), "US");
+  assert.equal(p.countryOf(cfg("MX"), "es-CO"), "MX");
+});

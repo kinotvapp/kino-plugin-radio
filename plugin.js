@@ -7,6 +7,171 @@
 // Declared hosts: api.radio-browser.info and *.api.radio-browser.info (a wildcard does not cover its own bare domain).
 // Skeleton: every export answers empty until its task fills it in.
 
+const VERSION = "1.0.0"; // the manifest's version, sent in the User-Agent
+const DISCOVERY = "https://all.api.radio-browser.info/json/servers";
+const FALLBACK_SERVERS = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info", "nl1.api.radio-browser.info"];
+const HOST_OK = /^[a-z0-9-]+\.api\.radio-browser\.info$/;
+const ATTEMPTS = 3;
+const HOUR = 3600 * 1000;
+
+// ---- 4. storage (safeSet) -------------------------------------------------------------------------------------
+
+// A write that never throws: a full or refused storage must not break a call that already has its answer.
+function safeSet(key, value, ttlMs) {
+  try {
+    if (ttlMs) kino.storage.set(key, value, ttlMs);
+    else kino.storage.set(key, value);
+  } catch {
+    /* ignored on purpose */
+  }
+}
+
+function readJson(key) {
+  try {
+    const v = kino.storage.get(key);
+    return v ? JSON.parse(v) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- 1. Radio Browser client ----------------------------------------------------------------------------------
+
+// The servers of the directory, one name per host (the API lists one entry per IP, IPv4 and IPv6), or the fixed list.
+async function serverList() {
+  try {
+    const r = await kino.fetch(DISCOVERY, { headers: { "User-Agent": "KinoRadio/" + VERSION } });
+    if (r.ok) {
+      const names = (await r.json()).map((s) => String((s && s.name) || "").toLowerCase()).filter((n) => HOST_OK.test(n));
+      const unique = [...new Set(names)];
+      if (unique.length) return unique;
+    }
+  } catch {
+    /* the fixed list below */
+  }
+  return FALLBACK_SERVERS;
+}
+
+async function pickServer(tried) {
+  const left = (await serverList()).filter((h) => !tried.includes(h));
+  const pool = left.length ? left : FALLBACK_SERVERS.filter((h) => !tried.includes(h));
+  return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+}
+
+// GET /json/<path>?<params> on the stored server; on a network error, a 5xx or a body that is not JSON it tries another
+// one (up to ATTEMPTS), then gives up with a kind sentence.
+async function api(path, params = {}) {
+  const query = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => encodeURIComponent(k) + "=" + encodeURIComponent(String(v)))
+    .join("&");
+  const tried = [];
+  const saved = readJson("srv1");
+  let host = saved && HOST_OK.test(String(saved.host)) ? saved.host : null;
+  for (let i = 0; i < ATTEMPTS; i++) {
+    if (!host) host = await pickServer(tried);
+    if (!host) break;
+    try {
+      const r = await kino.fetch("https://" + host + "/json/" + path + (query ? "?" + query : ""), { headers: { "User-Agent": "KinoRadio/" + VERSION } });
+      if (r.ok) {
+        const body = await r.json();
+        if (!saved || saved.host !== host) safeSet("srv1", JSON.stringify({ host, at: Date.now() }));
+        return body;
+      }
+    } catch {
+      /* next server */
+    }
+    tried.push(host);
+    host = null;
+  }
+  throw kino.error("unavailable", "no Radio Browser server answered", { userMessage: t("unavailable") });
+}
+
+// ---- 2. texts -------------------------------------------------------------------------------------------------
+
+// Every text the person reads, in Spanish and English. An error's sentence names no domain. kino.lang is the person's
+// language ("es-CO"); anything that is not Spanish reads English.
+const TEXTS = {
+  es: {
+    unavailable: "No pudimos cargar las emisoras ahora. Intenta de nuevo en un momento.",
+  },
+  en: {
+    unavailable: "We couldn't load the stations right now. Try again in a moment.",
+  },
+};
+
+function t(key, vars) {
+  const lang = String(kino.lang || "").toLowerCase().startsWith("es") ? "es" : "en";
+  const template = TEXTS[lang][key] || TEXTS.es[key] || key;
+  return vars ? template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k])) : template;
+}
+
+// ---- 3. stations (filters, mapping) ---------------------------------------------------------------------------
+
+const FALLBACK_TAGS = ["salsa", "vallenato", "rock", "pop", "news", "classical", "jazz", "reggaeton"];
+
+const isSoma = (r) => [r.url, r.url_resolved, r.homepage].some((u) => String(u || "").toLowerCase().includes("somafm.com"));
+
+// A raw Radio Browser station as a Station, or null when it is broken, SomaFM's, or lacks its uuid or name.
+function stationOf(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const uuid = String(raw.stationuuid || "").trim();
+  const name = String(raw.name || "").trim();
+  if (!uuid || !name || Number(raw.lastcheckok) === 0 || isSoma(raw)) return null;
+  const s = {
+    uuid,
+    name,
+    tags: String(raw.tags || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean),
+    countrycode: String(raw.countrycode || "").toUpperCase(),
+    hls: Number(raw.hls) === 1,
+    votes: Number(raw.votes) || 0,
+    clicks: Number(raw.clickcount) || 0,
+  };
+  const logo = String(raw.favicon || "").trim();
+  if (logo) s.logo = logo;
+  if (raw.state && String(raw.state).trim()) s.state = String(raw.state).trim();
+  if (raw.codec && String(raw.codec).trim()) s.codec = String(raw.codec).trim();
+  if (Number(raw.bitrate) > 0) s.bitrate = Number(raw.bitrate);
+  return s;
+}
+
+async function stationsQuery(params) {
+  const body = await api("stations/search", { order: "clickcount", reverse: "true", hidebroken: "true", ...params });
+  return (Array.isArray(body) ? body : []).map(stationOf).filter(Boolean);
+}
+
+async function topStations({ countrycode, tag, limit = 30, offset = 0 }) {
+  return stationsQuery({ countrycode, tag, tagExact: tag ? "true" : undefined, limit, offset });
+}
+
+async function searchStations(text, { countrycode } = {}) {
+  return stationsQuery({ name: text, countrycode, limit: 40 });
+}
+
+// The genres of a country: its stations' own tags, most used first, topped up with the fixed list. Cached 24 h.
+async function countryTags(countrycode) {
+  const cached = readJson("tags1");
+  if (cached && cached.cc === countrycode && Array.isArray(cached.tags) && cached.tags.length) return cached.tags;
+  const count = new Map();
+  for (const s of await topStations({ countrycode, limit: 60 })) {
+    for (const g of new Set(s.tags)) if (g.length <= 20 && !/\d/.test(g)) count.set(g, (count.get(g) || 0) + 1);
+  }
+  const own = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g);
+  const tags = [...new Set([...own, ...FALLBACK_TAGS])].slice(0, 8);
+  safeSet("tags1", JSON.stringify({ cc: countrycode, tags }), 24 * HOUR);
+  return tags;
+}
+
+// The country to show: the setting, or the region of the app's language ("es-CO" -> "CO"), or US.
+function countryOf(config, lang) {
+  const set = String(config && config.get ? config.get("country") || "auto" : "auto");
+  if (set !== "auto") return set.toUpperCase();
+  const m = /^[a-z]{2,3}[-_]([a-z]{2})\b/i.exec(String(lang || ""));
+  return m ? m[1].toUpperCase() : "US";
+}
+
+export { api, stationOf, topStations, searchStations, countryTags, countryOf };
+
 export async function search() {
   return { items: [] };
 }
