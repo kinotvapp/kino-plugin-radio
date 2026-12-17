@@ -34,7 +34,7 @@ allowed to open any public host. That single flag covers the music player and th
 
 - **El dial**: the station playing or the last one, a dial that sweeps the country's most listened stations, genre chips
   and the "Las más escuchadas" list.
-- **Explorar**: browse by genre, 50 at a time.
+- **Explorar**: browse by genre, 50 at a time, up to about 200 stations.
 - **Favoritas**: the stations you saved.
 - **Buscar**: by name, in your country first and then worldwide.
 - On a phone, a card invites you once to add Kino Radio to the Android home screen (`go.addShortcut`; "Agregar" or "Ahora no", never on TV).
@@ -51,7 +51,7 @@ allowed to open any public host. That single flag covers the music player and th
 
 `kino.storage` keys: `pin1` (the home-screen invitation was answered), `srv1` (the Radio Browser server in use),
 `fav1` (favorite stations, at most 200), `hist1` (last 20 stations played), `sess1` (the playback session `upNext`
-follows), `ctry1` (country list cache) and `tags1` (genres of a country, cached 24 h).
+follows) and `tags1` (genres of a country, cached 24 h).
 
 ## `PLAY_KIND`
 
@@ -71,7 +71,7 @@ the screen off). An endless stream in that player has **not been verified on a d
 
 ## Develop and test
 
-Node 18 or newer. Kino's kit is the `sdk/` folder.
+Kino's kit is the `sdk/` folder.
 
 ```
 node --test test/*.test.mjs                       # behaviour with a fake Radio Browser
