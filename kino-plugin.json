@@ -5,6 +5,7 @@
   "apiVersion": 35,
   "entry": "plugin.js",
   "description": "Radio en vivo de todo el mundo: miles de emisoras gratis, por país y género, con el directorio abierto Radio Browser",
+  "icon": "icon.png",
   "author": "kinotvapp",
   "homepage": "https://github.com/kinotvapp/kino-plugin-radio",
   "categories": [
