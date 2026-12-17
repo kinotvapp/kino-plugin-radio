@@ -4,13 +4,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { root, validate } from "./harness.mjs";
 
-test("the manifest is Kino Radio 1.0.1 at apiVersion 35, radio category, screen and queue", async () => {
+test("the manifest is Kino Radio 1.0.2 at apiVersion 35, radio category, screen and queue", async () => {
   const r = await validate(root);
   assert.deepEqual(r.problems, []);
   const m = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
   assert.equal(m.id, "kino-radio");
   assert.equal(m.name, "Kino Radio");
-  assert.equal(m.version, "1.0.1");
+  assert.equal(m.version, "1.0.2");
   assert.equal(m.apiVersion, 35);
   assert.deepEqual(m.categories, ["radio"]);
   assert.deepEqual(m.hosts, ["api.radio-browser.info", "*.api.radio-browser.info"]);
@@ -25,6 +25,7 @@ test("the manifest is Kino Radio 1.0.1 at apiVersion 35, radio category, screen 
   const country = m.settings.find((s) => s.key === "country");
   assert.equal(country.type, "select");
   assert.equal(country.default, "auto");
+  for (const c of ["GT", "SV", "HN", "NI", "CR", "PA", "DO", "UY", "BO"]) assert.ok(country.options.some((o) => o.value === c), c);
   assert.equal(m.settings.find((s) => s.key === "autoplay").default, true);
   assert.equal(m.settings.find((s) => s.key === "autoplay").type, "toggle");
 });

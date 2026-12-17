@@ -7,7 +7,7 @@
 // Declared hosts: api.radio-browser.info and *.api.radio-browser.info (a wildcard does not cover its own bare domain).
 // Skeleton: every export answers empty until its task fills it in.
 
-const VERSION = "1.0.1"; // the manifest's version, sent in the User-Agent
+const VERSION = "1.0.2"; // the manifest's version, sent in the User-Agent
 const DISCOVERY = "https://all.api.radio-browser.info/json/servers";
 const FALLBACK_SERVERS = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info", "nl1.api.radio-browser.info"];
 const HOST_OK = /^[a-z0-9-]+\.api\.radio-browser\.info$/;
@@ -489,7 +489,7 @@ const SIZES = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480
 const snap = (n) => SIZES.find((x) => x >= n) || SIZES[SIZES.length - 1];
 const dp = (v) => Math.min(400, Math.max(0, Math.round(Number(v)) || 0));
 const SCREEN_TABS = ["dial", "explore", "favs", "search"];
-const COUNTRY_CODES = ["CO", "MX", "AR", "ES", "CL", "PE", "VE", "EC", "US", "BR"]; // the manifest's `country` options
+const COUNTRY_CODES = ["CO", "MX", "AR", "ES", "CL", "PE", "VE", "EC", "US", "BR", "GT", "SV", "HN", "NI", "CR", "PA", "DO", "UY", "BO"]; // the manifest's `country` options
 const DIAL_SIZE = 25;
 const TOP_SIZE = 8;
 const ID_OK = /^[A-Za-z0-9._~-]+$/;
@@ -680,10 +680,16 @@ async function handleEvent(ev) {
     }
     case "country": {
       const cc = String(e.arg || "");
-      if (!cc || cc === "more") {
-        // A menu keeps 8 items: the first page ends with "more", the second holds the rest.
+      if (!cc || /^more\d*$/.test(cc)) {
+        // A menu keeps 8 items: page 0 is Automático + 6 + "more"; each next page is 7 + "more" (arg more1, more2...).
         const one = (c) => ({ label: COUNTRY_NAMES.es[c], labelEn: COUNTRY_NAMES.en[c], icon: "language", onTap: { event: "country", arg: c } });
-        const items = cc ? COUNTRY_CODES.slice(6).map(one) : [{ ...tw("Automático", "Automatic", "label"), icon: "language", onTap: { event: "country", arg: "auto" } }, ...COUNTRY_CODES.slice(0, 6).map(one), { ...tw("Más países…", "More countries…", "label"), icon: "expand_more", onTap: { event: "country", arg: "more" } }];
+        const more = (n) => ({ ...tw("Más países…", "More countries…", "label"), icon: "expand_more", onTap: { event: "country", arg: "more" + n } });
+        const n = cc ? Number(cc.slice(4)) || 0 : -1; // -1: the first page
+        const rest = COUNTRY_CODES.slice(6);
+        const items = n < 0
+          ? [{ ...tw("Automático", "Automatic", "label"), icon: "language", onTap: { event: "country", arg: "auto" } }, ...COUNTRY_CODES.slice(0, 6).map(one), more(0)]
+          : [...rest.slice(n * 7, n * 7 + 7).map(one), ...(rest.length > n * 7 + 7 ? [more(n + 1)] : [])];
+        if (!items.length) return null;
         return { menu: { title: "País", titleEn: "Country", items } };
       }
       if (cc !== "auto" && !COUNTRY_CODES.includes(cc)) return null;

@@ -1,7 +1,7 @@
 {
   "id": "kino-radio",
   "name": "Kino Radio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 35,
   "entry": "plugin.js",
   "description": "Radio en vivo de todo el mundo: miles de emisoras gratis, por país y género, con el directorio abierto Radio Browser",
@@ -106,6 +106,51 @@
           "value": "BR",
           "label": "Brasil",
           "labelEn": "Brazil"
+        },
+        {
+          "value": "GT",
+          "label": "Guatemala",
+          "labelEn": "Guatemala"
+        },
+        {
+          "value": "SV",
+          "label": "El Salvador",
+          "labelEn": "El Salvador"
+        },
+        {
+          "value": "HN",
+          "label": "Honduras",
+          "labelEn": "Honduras"
+        },
+        {
+          "value": "NI",
+          "label": "Nicaragua",
+          "labelEn": "Nicaragua"
+        },
+        {
+          "value": "CR",
+          "label": "Costa Rica",
+          "labelEn": "Costa Rica"
+        },
+        {
+          "value": "PA",
+          "label": "Panamá",
+          "labelEn": "Panama"
+        },
+        {
+          "value": "DO",
+          "label": "República Dominicana",
+          "labelEn": "Dominican Republic"
+        },
+        {
+          "value": "UY",
+          "label": "Uruguay",
+          "labelEn": "Uruguay"
+        },
+        {
+          "value": "BO",
+          "label": "Bolivia",
+          "labelEn": "Bolivia"
         }
       ]
     },

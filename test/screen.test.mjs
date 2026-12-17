@@ -197,6 +197,16 @@ test("genre reloads the dial; country opens a menu, then saves the setting with 
   const more = await t.send("country", { arg: "more", state: s });
   assert.deepEqual(more.dropped, []);
   assert.ok(more.answer.menu.items.length >= 3);
+  for (let a = "more", i = 0; a && i < 6; i++) { // every page of the menu keeps 8 items or fewer, and the last one has no "more"
+    const pg = await t.send("country", { arg: a, state: s });
+    assert.deepEqual(pg.dropped, []);
+    assert.ok(pg.answer.menu.items.length <= 8);
+    const last = pg.answer.menu.items.at(-1).onTap.event.arg;
+    a = /^more/.test(last) ? last : "";
+    if (!a) assert.ok(i >= 1);
+  }
+  const gt = await t.send("country", { arg: "GT", state: s });
+  assert.deepEqual(gt.answer.config, { country: "GT" });
   const mx = await t.send("country", { arg: "MX", state: s });
   assert.deepEqual(mx.dropped, []);
   assert.deepEqual(mx.answer.config, { country: "MX" });

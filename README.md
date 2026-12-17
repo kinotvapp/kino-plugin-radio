@@ -2,7 +2,7 @@
 
 Live radio from all over the world for [Kino](https://github.com/kinotvapp/kino-light): thousands of free stations by
 country and genre, from [Radio Browser](https://www.radio-browser.info), an open community database of internet radio
-(version 1.0.1, SDK `apiVersion` 35). One manifest, one JavaScript file, no build step. Kino Radio plays each station's
+(version 1.0.2, SDK `apiVersion` 35). One manifest, one JavaScript file, no build step. Kino Radio plays each station's
 **own stream**: it never proxies, re-broadcasts, caches or records audio.
 
 ## What it follows from Radio Browser
@@ -44,7 +44,7 @@ allowed to open any public host. That single flag covers the music player and th
 
 | Setting | What it does |
 | --- | --- |
-| País (`country`) | Automatic (the country of Kino's language) or one of CO, MX, AR, ES, CL, PE, VE, EC, US, BR. |
+| País (`country`) | Automatic (the country of Kino's language) or one of CO, MX, AR, ES, CL, PE, VE, EC, US, BR, GT, SV, HN, NI, CR, PA, DO, UY, BO. |
 | Seguir con emisoras parecidas (`autoplay`) | On by default. Off: `upNext` stops at the end of the list. |
 
 ## Storage
