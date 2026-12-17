@@ -541,12 +541,19 @@ async function openDial(state, cc, genre) {
 // Explorar: pages of 50 (offset in the state), deduped, at most EXPLORE_MAX held so the state stays small.
 const EXPLORE_PAGE = 50;
 const EXPLORE_MAX = 200;
+const EXPLORE_BYTES = 24000;
 async function loadExplore(cc, genre, prev) {
   const offset = prev ? prev.offset : 0;
   const page = (await topStations({ countrycode: cc, tag: genre || undefined, limit: EXPLORE_PAGE, offset })).map(slim);
   const seen = new Set(prev ? prev.list.map((s) => s.uuid) : []);
   const list = [...(prev ? prev.list : []), ...page.filter((s) => !seen.has(s.uuid) && seen.add(s.uuid))].slice(0, EXPLORE_MAX);
-  return { genre: genre || "", list, offset: offset + EXPLORE_PAGE, more: page.length > 0 && offset + EXPLORE_PAGE < EXPLORE_MAX };
+  // The whole state must stay under Kino's 64 KB: the held list stops growing at EXPLORE_BYTES (worst case 300-char logos).
+  let full = false;
+  while (list.length > 1 && JSON.stringify(list).length > EXPLORE_BYTES) {
+    list.pop();
+    full = true;
+  }
+  return { genre: genre || "", list, offset: offset + EXPLORE_PAGE, more: !full && page.length > 0 && offset + EXPLORE_PAGE < EXPLORE_MAX };
 }
 async function openExplore(state, genre, prev) {
   try {
@@ -650,9 +657,9 @@ async function handleEvent(ev) {
       const text = typedText(e);
       if (!text) return null;
       try {
-        let list = (await searchStations(text, { countrycode: ccOf(state) })).slice(0, 40).map(slim);
+        let list = (await searchStations(text, { countrycode: ccOf(state) })).slice(0, DIAL_SIZE).map(slim);
         const world = !list.length;
-        if (world) list = (await searchStations(text)).slice(0, 40).map(slim);
+        if (world) list = (await searchStations(text)).slice(0, DIAL_SIZE).map(slim);
         return { state: { tab: "search", results: { q: text, list, ...(world && list.length ? { world: true } : {}) } } };
       } catch (err) {
         kino.log("search failed: " + (err && err.message));

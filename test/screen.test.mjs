@@ -294,3 +294,18 @@ test("the TV has tabs on top, no bottom bar, no close corner, no pin card; cards
   assert.ok(has((await t.draw({ ...TVF, state: state(opened) })).tree, /focusData|focusSlot|focus/i));
   assert.equal(find((await t.draw({ ...TV, state: state(opened) })).tree, (n) => n.type === "slider" || n.type === "Slider").length, 1);
 });
+
+test("Explorar keeps the whole state under Kino's limit even with 300-char logos and 80-char names", async () => {
+  const fat = Array.from({ length: 80 }, (_, i) => raw(i + 1, { name: "N".repeat(80), favicon: "https://x.fm/" + "l".repeat(280) + i, stationuuid: U(i + 1) }));
+  const t = await setup({ stations: fat });
+  let st = state({ ...(await t.send("open")).answer.state });
+  let a = await t.send("tab", { arg: "explore", state: st });
+  const q = (await t.send("search", { arg: "radio", state: st })).answer.state;
+  for (let i = 0; i < 20; i++) {
+    st = state({ ...st, ...q, ...a.answer.state });
+    assert.ok(JSON.stringify(st).length < 60000, `round ${i}: ${JSON.stringify(st).length}`);
+    if (!st.explore.more) break;
+    a = await t.send("more", { state: st });
+  }
+  assert.equal(st.explore.more, false);
+});
