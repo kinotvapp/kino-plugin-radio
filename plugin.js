@@ -2,8 +2,8 @@
 /// <reference path="./kino.d.ts" />
 // Kino plugin: Kino Radio -- live radio stations from the open Radio Browser directory (apiVersion 35).
 // Read it top to bottom:
-//   1. Radio Browser client (servers, failover)   2. texts   3. stations (filters, mapping)   4. storage (safeSet)
-//   5. search, home and browse   6. resolve and channels   7. queue (upNext)   8. screen
+//   0. storage (safeSet)   1. Radio Browser client (servers, failover)   2. texts   3. stations (filters, mapping)
+//   4. catalog (search, home, browse, episodes, resolve)   5. channels   6. memory   7. queue (upNext)   8. screen
 // Declared hosts: api.radio-browser.info and *.api.radio-browser.info (a wildcard does not cover its own bare domain).
 // Skeleton: every export answers empty until its task fills it in.
 
@@ -14,7 +14,7 @@ const HOST_OK = /^[a-z0-9-]+\.api\.radio-browser\.info$/;
 const ATTEMPTS = 3;
 const HOUR = 3600 * 1000;
 
-// ---- 4. storage (safeSet) -------------------------------------------------------------------------------------
+// ---- 0. storage (safeSet) -------------------------------------------------------------------------------------
 
 // A write that never throws: a full or refused storage must not break a call that already has its answer.
 function safeSet(key, value, ttlMs) {
@@ -170,23 +170,120 @@ function countryOf(config, lang) {
   return m ? m[1].toUpperCase() : "US";
 }
 
-export { api, stationOf, topStations, searchStations, countryTags, countryOf };
+export { api, stationOf, topStations, searchStations, countryTags, countryOf, safeSet, readJson, TEXTS, t };
 
-export async function search() {
-  return { items: [] };
+// ---- 4. catalog (search, home, browse, episodes, resolve) -----------------------------------------------------
+
+const PLAY_KIND = "music"; // "live" makes the screen play stations as live channels (see the spec)
+const PAGE_SIZE = 50;
+const UUID_OK = /^[0-9a-f-]{8,64}$/i;
+const COUNTRY_NAMES = {
+  es: { AR: "Argentina", BO: "Bolivia", BR: "Brasil", CL: "Chile", CO: "Colombia", CR: "Costa Rica", CU: "Cuba", DE: "Alemania", DO: "República Dominicana", EC: "Ecuador", ES: "España", FR: "Francia", GB: "Reino Unido", GT: "Guatemala", HN: "Honduras", IT: "Italia", MX: "México", NI: "Nicaragua", PA: "Panamá", PE: "Perú", PR: "Puerto Rico", PY: "Paraguay", SV: "El Salvador", US: "Estados Unidos", UY: "Uruguay", VE: "Venezuela" },
+  en: { AR: "Argentina", BO: "Bolivia", BR: "Brazil", CL: "Chile", CO: "Colombia", CR: "Costa Rica", CU: "Cuba", DE: "Germany", DO: "Dominican Republic", EC: "Ecuador", ES: "Spain", FR: "France", GB: "United Kingdom", GT: "Guatemala", HN: "Honduras", IT: "Italy", MX: "Mexico", NI: "Nicaragua", PA: "Panama", PE: "Peru", PR: "Puerto Rico", PY: "Paraguay", SV: "El Salvador", US: "United States", UY: "Uruguay", VE: "Venezuela" },
+};
+TEXTS.es.rowTop = "Las más escuchadas en {country}";
+TEXTS.en.rowTop = "Most listened in {country}";
+TEXTS.es.rowFavs = "Tus favoritas";
+TEXTS.en.rowFavs = "Your favorites";
+TEXTS.es.gone = "Esta emisora ya no está disponible.";
+TEXTS.en.gone = "This station is no longer available.";
+
+const MIMES = { mp3: "audio/mpeg", aac: "audio/aac", "aac+": "audio/aac", ogg: "audio/ogg", flac: "audio/flac" };
+
+function countryName(cc) {
+  const lang = String(kino.lang || "").toLowerCase().startsWith("es") ? "es" : "en";
+  return COUNTRY_NAMES[lang][cc] || cc;
 }
+
+// A Station as a Kino item: "genre · city or country". The same station is st:<uuid> here and live:<uuid> in channels.
+function itemOf(station, kind = PLAY_KIND) {
+  const genre = station.tags[0] ? station.tags[0][0].toUpperCase() + station.tags[0].slice(1) : "";
+  const place = station.state || station.countrycode;
+  const item = { id: station.uuid, ref: (kind === "live" ? "live:" : "st:") + station.uuid, kind, title: station.name };
+  const artist = [genre, place].filter(Boolean).join(" · ");
+  if (artist) item.artist = artist;
+  if (station.logo) item.poster = station.logo;
+  return item;
+}
+
+// The person's favorite stations, newest first. Task 5 (memory) fills this in; until then there are none.
+async function favoriteStations() {
+  return [];
+}
+
+export async function search(query) {
+  const text = String((query && typeof query === "object" ? query.q : query) || "").trim();
+  if (!text) return { items: [] };
+  const found = await searchStations(text, { countrycode: countryOf(kino.config, kino.lang) });
+  return { items: found.map((s) => itemOf(s)) };
+}
+
 export async function home() {
-  return { rows: [] };
+  const cc = countryOf(kino.config, kino.lang);
+  const rows = [];
+  const favs = await favoriteStations();
+  if (favs.length) rows.push({ id: "favs", title: t("rowFavs"), items: favs.map((s) => itemOf(s)) });
+  const top = await topStations({ countrycode: cc, limit: 30 });
+  if (top.length) rows.push({ id: "top", title: t("rowTop", { country: countryName(cc) }), ref: "top:" + cc, items: top.map((s) => itemOf(s)) });
+  return rows;
 }
-export async function browse() {
-  throw kino.error("not_found", "nothing to browse yet");
+
+export async function browse(ref, cursor) {
+  const page = Math.max(1, parseInt(cursor || "1", 10) || 1);
+  const [kind, a, b] = String(ref).split(":");
+  const offset = (page - 1) * PAGE_SIZE;
+  let list;
+  if (kind === "top" && a) list = await topStations({ countrycode: a, limit: PAGE_SIZE, offset });
+  else if (kind === "tag" && a && b) list = await topStations({ countrycode: a, tag: b, limit: PAGE_SIZE, offset });
+  else if (kind === "q" && String(ref).length > 2) list = await stationsQuery({ name: String(ref).slice(2), limit: PAGE_SIZE, offset });
+  else throw kino.error("not_found", "not a browse ref: " + String(ref).slice(0, 80));
+  const items = list.map((s) => itemOf(s));
+  return list.length === PAGE_SIZE ? { items, next: String(page + 1) } : { items };
 }
-export async function episodes() {
-  throw kino.error("not_found", "no episodes");
+
+function uuidOf(ref) {
+  const m = /^(?:st|live):(.+)$/.exec(String(ref));
+  return m && UUID_OK.test(m[1]) ? m[1] : null;
 }
-export async function resolve() {
-  throw kino.error("not_found", "nothing to resolve yet");
+
+// The raw record of a station by uuid, or throws not_found.
+async function rawByUuid(uuid) {
+  const body = await api("stations/byuuid/" + uuid);
+  const raw = Array.isArray(body) ? body[0] : null;
+  const station = stationOf(raw);
+  if (!station) throw kino.error("not_found", "no such station: " + uuid, { userMessage: t("gone") });
+  return { raw, station };
 }
+
+export async function episodes(ref) {
+  const uuid = uuidOf(ref);
+  if (!uuid) throw kino.error("not_found", "not a station ref: " + String(ref).slice(0, 80), { userMessage: t("gone") });
+  const { station } = await rawByUuid(uuid);
+  const series = { title: station.name };
+  const episode = { season: 1, number: 1, ref: "st:" + uuid, title: station.name };
+  if (station.logo) series.poster = episode.still = station.logo;
+  return { series, episodes: [episode] };
+}
+
+export async function resolve(ref) {
+  const uuid = uuidOf(ref);
+  if (!uuid) throw kino.error("not_found", "not a station ref: " + String(ref).slice(0, 80), { userMessage: t("gone") });
+  const { raw, station } = await rawByUuid(uuid);
+  let url = "";
+  try {
+    const c = await api("url/" + uuid); // counts the click and answers the stream's current url
+    if (c && c.ok && typeof c.url === "string") url = c.url;
+  } catch {
+    /* the stored url below */
+  }
+  url = url || String(raw.url_resolved || raw.url || "");
+  if (!url) throw kino.error("not_found", "station without a stream: " + uuid, { userMessage: t("gone") });
+  const mime = station.hls ? "application/x-mpegURL" : MIMES[String(station.codec || "").toLowerCase()];
+  return mime ? { url, mime } : { url };
+}
+
+export { PLAY_KIND, itemOf, favoriteStations };
+
 export async function liveCategories() {
   return [];
 }

@@ -21,7 +21,7 @@ const json = (body) => new Response(JSON.stringify(body), { status: 200, headers
  * A fake Radio Browser. `servers` are the hosts /json/servers lists (as {name}); `fail` maps a host to a status (or
  * "network" to throw) so a test can take one server down. Records every asked URL and its request headers.
  */
-export function fakeRadio({ stations = [], tags = [], countries = [], servers = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info"], fail = {} } = {}) {
+export function fakeRadio({ stations = [], tags = [], countries = [], servers = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info"], fail = {}, clickUrl = true } = {}) {
   const asked = [];
   const headers = [];
   const fetchImpl = async (url, init = {}) => {
@@ -36,7 +36,12 @@ export function fakeRadio({ stations = [], tags = [], countries = [], servers = 
     if (u.pathname === "/json/stations/search") return json(stations);
     if (u.pathname === "/json/tags") return json(tags);
     if (u.pathname === "/json/countries") return json(countries);
-    if (u.pathname.startsWith("/json/url/")) return json({ ok: true });
+    const byId = (id) => stations.find((x) => x.stationuuid === id);
+    if (u.pathname.startsWith("/json/stations/byuuid/")) return json(stations.filter((x) => x.stationuuid === u.pathname.split("/").pop()));
+    if (u.pathname.startsWith("/json/url/")) {
+      const st = byId(u.pathname.split("/").pop());
+      return json(st ? { ok: true, ...(clickUrl ? { url: st.url_resolved } : {}) } : { ok: false });
+    }
     return new Response("not found", { status: 404 });
   };
   return { fetchImpl, asked, headers };
