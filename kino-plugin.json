@@ -131,5 +131,9 @@
       "label": "Abrir Kino Radio",
       "labelEn": "Open Kino Radio"
     }
+  },
+  "signature": {
+    "authorKey": "82b87b938e0a95b142467c815a8823cb54310a13a828c3c4c77b1eda43294ae6",
+    "value": "8bd992031b76673854dc4c2de4eb22a653163b72c33168c10d90a7f2f1ca6d781a7f463ee28ef34f02dfb08cc9bbe89a200591998ed6816b0bdc696f48496008"
   }
 }
