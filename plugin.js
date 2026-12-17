@@ -12,6 +12,7 @@ const DISCOVERY = "https://all.api.radio-browser.info/json/servers";
 const FALLBACK_SERVERS = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info", "nl1.api.radio-browser.info"];
 const HOST_OK = /^[a-z0-9-]+\.api\.radio-browser\.info$/;
 const ATTEMPTS = 3;
+const TIMEOUT_MS = 5000; // kino.fetch waits 15 s by default: three attempts must fit in one call (20 s)
 const HOUR = 3600 * 1000;
 
 // ---- 0. storage (safeSet) -------------------------------------------------------------------------------------
@@ -40,7 +41,7 @@ function readJson(key) {
 // The servers of the directory, one name per host (the API lists one entry per IP, IPv4 and IPv6), or the fixed list.
 async function serverList() {
   try {
-    const r = await kino.fetch(DISCOVERY, { headers: { "User-Agent": "KinoRadio/" + VERSION } });
+    const r = await kino.fetch(DISCOVERY, { headers: { "User-Agent": "KinoRadio/" + VERSION }, timeoutMs: TIMEOUT_MS });
     if (r.ok) {
       const names = (await r.json()).map((s) => String((s && s.name) || "").toLowerCase()).filter((n) => HOST_OK.test(n));
       const unique = [...new Set(names)];
@@ -72,7 +73,7 @@ async function api(path, params = {}) {
     if (!host) host = await pickServer(tried);
     if (!host) break;
     try {
-      const r = await kino.fetch("https://" + host + "/json/" + path + (query ? "?" + query : ""), { headers: { "User-Agent": "KinoRadio/" + VERSION } });
+      const r = await kino.fetch("https://" + host + "/json/" + path + (query ? "?" + query : ""), { headers: { "User-Agent": "KinoRadio/" + VERSION }, timeoutMs: TIMEOUT_MS });
       if (r.ok) {
         const body = await r.json();
         if (!saved || saved.host !== host) safeSet("srv1", JSON.stringify({ host, at: Date.now() }));

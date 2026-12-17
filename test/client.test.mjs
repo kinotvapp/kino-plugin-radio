@@ -38,7 +38,7 @@ test("broken and SomaFM stations are filtered; tags split and cleaned", async ()
   assert.equal(r[0].hls, false);
   assert.equal(r[0].clicks, 9);
   assert.equal(p.stationOf(raw({ stationuuid: "z", url: "https://x.somafm.com/a" })), null);
-  assert.match(f.asked.find((u) => u.includes("/stations/search")), /hidebroken=true.*|order=clickcount/);
+  assert.match(f.asked.find((u) => u.includes("/stations/search")), /hidebroken=true/);
 });
 
 test("the User-Agent is sent", async () => {
@@ -66,4 +66,20 @@ test("countryOf: es-CO, en without region, and a fixed country", async () => {
   assert.equal(p.countryOf(cfg("auto"), "es-CO"), "CO");
   assert.equal(p.countryOf(cfg("auto"), "en"), "US");
   assert.equal(p.countryOf(cfg("MX"), "es-CO"), "MX");
+});
+
+test("a server that stalls times out fast and the call fails over; every request carries a short timeoutMs", async () => {
+  const f = fakeRadio({ stations: [raw()] });
+  const hang = (url, init = {}) => new URL(url).hostname === "de1.api.radio-browser.info"
+    ? new Promise((_, rej) => init.signal?.addEventListener("abort", () => rej(new TypeError("aborted"))))
+    : f.fetchImpl(url, init);
+  const p = await plugin({ fetchImpl: hang });
+  p.kino.storage.set("srv1", JSON.stringify({ host: "de1.api.radio-browser.info", at: 1 }));
+  const seen = [];
+  globalThis.kino = { ...p.kino, fetch: (u, o) => (seen.push(o && o.timeoutMs), p.kino.fetch(u, o)) };
+  const t0 = Date.now();
+  const r = await p.topStations({ countrycode: "CO", limit: 5, offset: 0 });
+  assert.equal(r.length, 1);
+  assert.ok(Date.now() - t0 < 9000);
+  assert.ok(seen.length >= 2 && seen.every((x) => x > 0 && x <= 6000), String(seen));
 });
