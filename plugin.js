@@ -188,7 +188,8 @@ export { api, stationOf, topStations, searchStations, countryTags, countryOf, sa
 
 // ---- 4. catalog (search, home, browse, episodes, resolve) -----------------------------------------------------
 
-const PLAY_KIND = "music"; // "live" makes the screen play stations as live channels (see the spec)
+let PLAY_KIND = "music"; // "live" makes the screen play stations as live channels (see the spec)
+const setPlayKind = (k) => { PLAY_KIND = k === "live" ? "live" : "music"; }; // for the tests; production keeps "music"
 const PAGE_SIZE = 50;
 const UUID_OK = /^[0-9a-f-]{8,64}$/i;
 const COUNTRY_NAMES = {
@@ -296,7 +297,7 @@ export async function resolve(ref) {
   return mime ? { url, mime } : { url };
 }
 
-export { PLAY_KIND, itemOf, favoriteStations };
+export { PLAY_KIND, setPlayKind, itemOf, favoriteStations };
 
 // ---- 5. channels (the En vivo tab) ----------------------------------------------------------------------------
 
@@ -453,9 +454,356 @@ export async function playerEvent(event) {
   }
   return null;
 }
-export async function screenEvent() {
-  return null;
+
+// ---- 8. screen (R1, the dial) ---------------------------------------------------------------------------------
+// `screen()` only draws the state; everything that loads runs in `screenEvent`.
+// State: { tab: "dial"|"explore"|"favs"|"search", cc, genre?, tags?, dial?, sel?, results?, error?, favRev?, pinRev? }.
+// A station in the state is small: { uuid, name, logo?, tags: [genre]?, state?: place } (itemOf and upNext read the same shape).
+const tw = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+const SIZES = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
+const snap = (n) => SIZES.find((x) => x >= n) || SIZES[SIZES.length - 1];
+const dp = (v) => Math.min(400, Math.max(0, Math.round(Number(v)) || 0));
+const SCREEN_TABS = ["dial", "explore", "favs", "search"];
+const COUNTRY_CODES = ["CO", "MX", "AR", "ES", "CL", "PE", "VE", "EC", "US", "BR"]; // the manifest's `country` options
+const DIAL_SIZE = 25;
+const TOP_SIZE = 8;
+const ID_OK = /^[A-Za-z0-9._~-]+$/;
+
+function look(c) {
+  const insets = c.insets && typeof c.insets === "object" ? c.insets : {};
+  const caps = Array.isArray(c.caps) ? c.caps : [];
+  const tv = c.device === "tv";
+  return { tv, immersive: caps.includes("immersive") && !tv, top: dp(insets.top) };
 }
-export async function screen() {
-  return { type: "Text", text: "Kino Radio" };
+
+const slim = (s) => {
+  const out = { uuid: s.uuid, name: String(s.name).slice(0, 80), tags: s.tags && s.tags[0] ? [String(s.tags[0]).slice(0, 20)] : [] };
+  const place = s.state || s.countrycode;
+  if (place) out.state = String(place).slice(0, 40);
+  if (typeof s.logo === "string" && s.logo.length <= 300) out.logo = s.logo;
+  return out;
+};
+const genreOf = (s) => (s.tags && s.tags[0] ? s.tags[0][0].toUpperCase() + s.tags[0].slice(1) : "");
+const subOf = (s) => [genreOf(s), s.state].filter(Boolean).join(" · ");
+const initials = (name) => (String(name).match(/[\p{L}\p{N}]+/gu) || []).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+
+// A logo draws only over https (an http one would drop the node); anything else leaves the initials.
+function avatar(key, s, radius = 20) {
+  const n = { type: "CircleAvatar", key, radius, labelText: s.name };
+  if (typeof s.logo === "string" && /^https:\/\//i.test(s.logo)) n.image = s.logo;
+  const ini = initials(s.name);
+  if (ini) n.text = ini;
+  else n.icon = "music";
+  return n;
+}
+
+const BUSY = [{ show: "busy" }, { hide: "body" }];
+const LOADED = [{ hide: "busy" }, { show: "body" }];
+const press = (event, arg) => ({ ui: BUSY, event, ...(arg !== undefined ? { arg } : {}) });
+const busyNode = () => ({ type: "Column", key: "busy", hidden: true, gap: 12, children: [
+  { type: "Skeleton", key: "skBusy1", shape: "block", height: 120 },
+  { type: "Skeleton", key: "skBusy2", shape: "line", lines: 2 },
+  { type: "Skeleton", key: "skBusy3", shape: "line", lines: 2 },
+] });
+const skeletons = () => ({ type: "Column", key: "skeleton", gap: 12, children: [
+  { type: "Skeleton", key: "skLive", shape: "block", height: 96 },
+  { type: "Skeleton", key: "skDial", shape: "block", height: 160 },
+  { type: "Skeleton", key: "skLine1", shape: "line", lines: 2 },
+  { type: "Skeleton", key: "skLine2", shape: "line", lines: 2 },
+] });
+
+// ---- events ----
+const SCREEN_CC_AUTO = () => countryOf({ get: () => "auto" }, kino.lang);
+const ccOf = (state) => (state && typeof state.cc === "string" && state.cc ? state.cc : countryOf(kino.config, kino.lang));
+
+async function loadDial(cc, genre, tags) {
+  const list = (await topStations({ countrycode: cc, tag: genre || undefined, limit: DIAL_SIZE })).slice(0, DIAL_SIZE).map(slim);
+  let genres = tags;
+  if (!genres) {
+    try {
+      genres = await countryTags(cc);
+    } catch {
+      genres = FALLBACK_TAGS;
+    }
+  }
+  return { cc, genre: genre || "", tags: genres, dial: list, sel: 0, results: null, error: false };
+}
+
+async function openDial(state, cc, genre) {
+  try {
+    return { state: { tab: state.tab || "dial", ...(await loadDial(cc, genre, genre ? state.tags : undefined)) } };
+  } catch (e) {
+    kino.log("dial failed: " + (e && e.message));
+    return { state: { tab: state.tab || "dial", cc, dial: null, error: true } };
+  }
+}
+
+const typedText = (e) => String(e.value || e.arg || (e.state && e.state.inputs && e.state.inputs.q) || "").replace(/\s+/g, " ").trim().slice(0, 200);
+
+function listOfName(state, name) {
+  if (name === "dial" || name === "top") return Array.isArray(state.dial) ? state.dial : [];
+  if (name === "results") return state.results && Array.isArray(state.results.list) ? state.results.list : [];
+  if (name === "favs") return favList();
+  if (name === "live") {
+    const s = historyList()[0] || (Array.isArray(state.dial) ? state.dial[0] : null);
+    return s ? [s] : [];
+  }
+  return [];
+}
+
+const stationIn = (state, uuid) => [...(state.dial || []), ...((state.results && state.results.list) || []), ...favList()].find((s) => s && s.uuid === uuid) || null;
+
+// A list from station i on: the saved session `upNext` reads when the queue runs out, and the station itself.
+function playFrom(list, i) {
+  const s = list[i];
+  if (!s) return null;
+  startSession({ kind: "list", uuids: [s.uuid], pending: list.slice(i + 1, i + 1 + PENDING_MAX), at: Date.now() });
+  const it = itemOf(s, PLAY_KIND);
+  return { go: { play: { ref: it.ref, kind: PLAY_KIND, ...(ID_OK.test(s.uuid) ? { id: s.uuid } : {}), title: s.name } } };
+}
+
+const BUSY_EVENTS = ["open", "retry", "tab", "genre", "country", "search"];
+
+// The events that do network work: whatever they answer (even nothing) hides the skeleton their press showed.
+export async function screenEvent(ev) {
+  const name = ev && ev.name;
+  if (!BUSY_EVENTS.includes(name)) return handleEvent(ev);
+  let r = null;
+  try {
+    r = await handleEvent(ev);
+  } catch (err) {
+    kino.log(`${name} failed: ${err && err.message}`);
+  }
+  return { ...(r || {}), ui: LOADED };
+}
+
+async function handleEvent(ev) {
+  const e = ev && typeof ev === "object" ? ev : {};
+  const state = e.state && typeof e.state === "object" ? e.state : {};
+  switch (e.name) {
+    case "open":
+    case "retry":
+      return openDial(state, ccOf(state), state.error ? "" : state.genre);
+    case "tab": {
+      const id = e.arg || e.value;
+      return SCREEN_TABS.includes(id) ? { state: { tab: id } } : null;
+    }
+    case "dial": {
+      const n = Array.isArray(state.dial) ? state.dial.length : 0;
+      const v = Math.round(Number(e.value !== undefined ? e.value : e.arg));
+      return n && Number.isFinite(v) ? { state: { sel: Math.min(n - 1, Math.max(0, v)) } } : null;
+    }
+    case "listen": {
+      const list = listOfName(state, "dial");
+      return playFrom(list, Math.min(list.length - 1, Math.max(0, Number(state.sel) || 0)));
+    }
+    case "play": {
+      const [name, i] = String(e.arg || "").split(":");
+      return playFrom(listOfName(state, name), parseInt(i, 10) || 0);
+    }
+    case "genre": {
+      const g = String(e.arg || e.value || "");
+      return openDial(state, ccOf(state), g === "all" ? "" : g);
+    }
+    case "country": {
+      const cc = String(e.arg || "");
+      if (!cc || cc === "more") {
+        // A menu keeps 8 items: the first page ends with "more", the second holds the rest.
+        const one = (c) => ({ label: COUNTRY_NAMES.es[c], labelEn: COUNTRY_NAMES.en[c], icon: "language", onTap: { event: "country", arg: c } });
+        const items = cc ? COUNTRY_CODES.slice(6).map(one) : [{ ...tw("Automático", "Automatic", "label"), icon: "language", onTap: { event: "country", arg: "auto" } }, ...COUNTRY_CODES.slice(0, 6).map(one), { ...tw("Más países…", "More countries…", "label"), icon: "expand_more", onTap: { event: "country", arg: "more" } }];
+        return { menu: { title: "País", titleEn: "Country", items } };
+      }
+      if (cc !== "auto" && !COUNTRY_CODES.includes(cc)) return null;
+      const r = await openDial({ ...state, tab: state.tab }, cc === "auto" ? SCREEN_CC_AUTO() : cc, "");
+      return { ...r, config: { country: cc } };
+    }
+    case "search": {
+      const text = typedText(e);
+      if (!text) return null;
+      try {
+        const list = (await searchStations(text, { countrycode: ccOf(state) })).slice(0, DIAL_SIZE).map(slim);
+        return { state: { tab: "search", results: { q: text, list } } };
+      } catch (err) {
+        kino.log("search failed: " + (err && err.message));
+        return { state: { tab: "search", results: { q: text, list: [], failed: true } } };
+      }
+    }
+    case "fav":
+    case "unfav": {
+      const s = stationIn(state, String(e.arg || ""));
+      if (e.name === "fav" && s) favAdd(s);
+      else if (e.name === "unfav") favRemove(String(e.arg || ""));
+      else return null;
+      return { state: { favRev: (Number(state.favRev) || 0) + 1 }, toast: e.name === "fav" ? tw("Guardada en favoritas", "Saved to favorites") : tw("Quitada de favoritas", "Removed from favorites") };
+    }
+    case "pinYes":
+    case "pinNo":
+      setPinAsked();
+      return e.name === "pinYes" ? { state: { pinRev: 1 }, go: { addShortcut: true } } : { state: { pinRev: 1 } };
+    default:
+      return null;
+  }
+}
+
+// ---- drawing ----
+const heading = (key, es, en) => ({ type: "Text", key, style: "h5", bold: true, ...tw(es, en) });
+
+// flat on purpose (a Column, no Card): Kino's node depth is limited
+const pinInvite = () => ({ type: "Column", key: "pin", background: "surfaceVariant", radius: "large", padding: 16, gap: 12, children: [
+  { type: "Row", key: "pin-r", crossAxisAlignment: "center", gap: 12, children: [
+    { type: "CircleAvatar", key: "pin-av", icon: "music", radius: 20, labelText: "Kino Radio" },
+    { type: "Text", key: "pin-h", style: "p", bold: true, flex: 1, ...tw("Agrega Kino Radio a tu pantalla de inicio", "Add Kino Radio to your home screen") },
+  ] },
+  { type: "Text", key: "pin-s", style: "caption", color: "muted", ...tw("Ábrela de un toque, sin buscarla en Kino.", "Open it with one tap, without looking for it in Kino.") },
+  { type: "Row", key: "pin-b", fill: true, justify: "end", gap: 8, children: [
+    { type: "TextButton", key: "pin-no", ...tw("Ahora no", "Not now", "labelText"), onPressed: { event: "pinNo" } },
+    { type: "ElevatedButton", key: "pin-yes", icon: "add", ...tw("Agregar", "Add", "labelText"), onPressed: { event: "pinYes" } },
+  ] },
+] });
+
+const retryCard = () => ({ type: "Column", key: "failed", gap: 12, crossAxisAlignment: "center", padding: 16, children: [
+  { type: "errorState", key: "failedState", icon: "warning", ...tw("No pudimos cargar las emisoras", "We couldn't load the stations", "title"), ...tw("Revisa tu conexión e inténtalo otra vez.", "Check your connection and try again.") },
+  { type: "ElevatedButton", key: "failedRetry", icon: "refresh", ...tw("Reintentar", "Try again", "labelText"), onPressed: press("retry") },
+] });
+
+// A friendly empty state that offers another country (and, inside a genre, all genres).
+const emptyCard = (genre) => ({ type: "Column", key: "empty", gap: 12, crossAxisAlignment: "center", padding: 16, children: [
+  { type: "emptyState", key: "emptyState", icon: "search", ...tw("No hay emisoras por aquí", "No stations here", "title"), ...tw("Prueba con otro país o con otro género.", "Try another country or another genre.") },
+  { type: "Row", key: "emptyBtns", gap: 8, justify: "center", children: [
+    { type: "ElevatedButton", key: "emptyCountry", icon: "language", ...tw("Cambiar país", "Change country", "labelText"), onPressed: press("country") },
+    ...(genre ? [{ type: "Button", key: "emptyAll", variant: "secondary", ...tw("Todos los géneros", "All genres", "labelText"), onPressed: press("genre", "all") }] : []),
+  ] },
+] });
+
+const favButton = (key, s) => (isFav(s.uuid)
+  ? { type: "IconButton", key, icon: "check", ...tw("Quitar de favoritas", "Remove from favorites", "labelText"), onPressed: { event: "unfav", arg: s.uuid } }
+  : { type: "IconButton", key, icon: "heart", ...tw("Guardar en favoritas", "Save to favorites", "labelText"), onPressed: { event: "fav", arg: s.uuid } });
+
+function stationRows(prefix, list, listName) {
+  return list.map((s, i) => ({ type: "Row", key: `${prefix}-${i}`, crossAxisAlignment: "center", children: [
+    { type: "ListTile", key: `${prefix}-tile-${i}`, flex: 1, title: s.name, subtitle: subOf(s) || undefined, leading: avatar(`${prefix}-av-${i}`, s), onTap: { event: "play", arg: `${listName}:${i}` } },
+    favButton(`${prefix}-fav-${i}`, s),
+  ] }));
+}
+
+const genreChips = (state) => ({ type: "Chips", key: "genre", value: state.genre || "all", onChanged: press("genre"), options: [
+  { value: "all", label: "Todas", labelEn: "All" },
+  ...(state.tags || []).map((g) => ({ value: g, label: g[0].toUpperCase() + g.slice(1) })),
+] });
+
+function liveCard(state) {
+  const s = historyList()[0] || (state.dial && state.dial[0]);
+  if (!s) return null;
+  return { type: "Row", key: "live", gap: 12, crossAxisAlignment: "center", padding: 16, radius: "large", background: "primaryContainer", children: [
+    avatar("live-av", s, 28),
+    { type: "Column", key: "live-text", flex: 1, gap: 4, children: [
+      { type: "Text", key: "live-tag", style: "label", bold: true, ...tw("EN VIVO", "LIVE") },
+      { type: "Text", key: "live-name", style: "h5", bold: true, maxLines: 1, text: s.name },
+      ...(subOf(s) ? [{ type: "Text", key: "live-sub", style: "caption", maxLines: 1, text: subOf(s) }] : []),
+    ] },
+    { type: "IconButton", key: "live-play", icon: "play", ...tw("Escuchar", "Listen", "labelText"), onPressed: { event: "play", arg: "live:0" } },
+  ] };
+}
+
+// The dial: a Slider over the index of the highlighted station, with that station and its neighbours above.
+function dialCard(state) {
+  const list = state.dial;
+  const sel = Math.min(list.length - 1, Math.max(0, Number(state.sel) || 0));
+  const cur = list[sel];
+  return { type: "Column", key: "dial", gap: 8, padding: 16, radius: "large", background: "surfaceVariant", crossAxisAlignment: "stretch", children: [
+    ...(sel > 0 ? [{ type: "Text", key: "dial-prev", style: "caption", color: "muted", maxLines: 1, text: "‹ " + list[sel - 1].name }] : []),
+    { type: "Row", key: "dial-cur", gap: 12, crossAxisAlignment: "center", children: [
+      avatar("dial-av", cur, 28),
+      { type: "Column", key: "dial-cur-t", flex: 1, gap: 4, children: [
+        { type: "Text", key: "dial-name", style: "h4", bold: true, maxLines: 1, text: cur.name },
+        ...(subOf(cur) ? [{ type: "Text", key: "dial-sub", style: "caption", color: "muted", maxLines: 1, text: subOf(cur) }] : []),
+      ] },
+      favButton("dial-fav", cur),
+    ] },
+    ...(sel < list.length - 1 ? [{ type: "Text", key: "dial-next", style: "caption", color: "muted", maxLines: 1, text: list[sel + 1].name + " ›" }] : []),
+    ...(list.length > 1 ? [{ type: "Slider", key: "dialSlider", min: 0, max: list.length - 1, step: 1, value: sel, onChanged: "dial" }] : []),
+    { type: "Text", key: "dial-hint", style: "caption", color: "muted", ...tw("Desliza el dial para cambiar de emisora", "Slide the dial to change station") },
+    { type: "ElevatedButton", key: "dial-listen", icon: "play", ...tw("Escuchar", "Listen", "labelText"), onPressed: "listen" },
+  ] };
+}
+
+function dialBody(state, L) {
+  if (state.error) return [retryCard()];
+  if (!Array.isArray(state.dial)) return [skeletons()];
+  if (!state.dial.length) return [genreChipsIf(state), emptyCard(state.genre)].filter(Boolean);
+  return [
+    liveCard(state),
+    dialCard(state),
+    genreChips(state),
+    heading("topTitle", "Las más escuchadas", "Most listened"),
+    ...stationRows("top", state.dial.slice(0, TOP_SIZE), "dial"),
+    ...(!L.tv && !pinAsked() ? [pinInvite()] : []),
+  ].filter(Boolean);
+}
+const genreChipsIf = (state) => (state.genre ? genreChips(state) : null);
+
+function exploreBody(state) {
+  if (state.error) return [retryCard()];
+  if (!Array.isArray(state.dial)) return [skeletons()];
+  return [heading("exploreTitle", "Explorar", "Explore"), genreChips(state), ...(state.dial.length ? stationRows("ex", state.dial, "dial") : [emptyCard(state.genre)])];
+}
+
+function favsBody() {
+  const list = favList();
+  const title = heading("favsTitle", "Favoritas", "Favorites");
+  if (!list.length) return [title, { type: "emptyState", key: "favsEmpty", icon: "heart", ...tw("Aún no tienes favoritas", "No favorites yet", "title"), ...tw("Toca el corazón de una emisora para guardarla.", "Tap a station's heart to save it.") }];
+  return [title, ...stationRows("fav", list, "favs")];
+}
+
+function searchBody(state) {
+  const r = state.results;
+  const out = [
+    heading("searchTitle", "Buscar", "Search"),
+    { type: "TextField", key: "q", kind: "search", maxLength: 200, ...tw("Nombre de la emisora", "Station name", "hintText"), onSubmitted: press("search") },
+  ];
+  if (!r) return out;
+  if (r.failed) return [...out, retryCard()];
+  return [...out, ...(r.list.length ? stationRows("res", r.list, "results") : [{ type: "emptyState", key: "noResults", icon: "search", ...tw("Sin resultados", "No results", "title"), ...tw("Prueba con otro nombre.", "Try another name.") }])];
+}
+
+const NAV = [
+  { key: "dial", icon: "tune", ...tw("Dial", "Dial", "label") },
+  { key: "explore", icon: "list", ...tw("Explorar", "Explore", "label") },
+  { key: "favs", icon: "heart", ...tw("Favoritas", "Favorites", "label") },
+  { key: "search", icon: "search", ...tw("Buscar", "Search", "label") },
+];
+
+export async function screen(c) {
+  const ctx = c && typeof c === "object" ? c : {};
+  const state = ctx.state && typeof ctx.state === "object" ? ctx.state : {};
+  const L = look(ctx);
+  const tab = SCREEN_TABS.includes(state.tab) ? state.tab : "dial";
+  const cc = ccOf(state);
+  const header = [
+    { type: "Text", key: "title", style: "h3", bold: true, text: "Kino Radio" },
+    { type: "Row", key: "countryRow", children: [
+      { type: "TextButton", key: "country", icon: "language", labelText: countryName(cc), labelTextEn: countryName(cc), onPressed: press("country") },
+    ] },
+  ];
+  const body = tab === "dial" ? dialBody(state, L) : tab === "explore" ? exploreBody(state) : tab === "favs" ? favsBody() : searchBody(state);
+  const pad = L.tv ? 48 : 16;
+  // Hidden until a press that loads shows it at once (BUSY); every answer of those events hides it again (LOADED).
+  const bodyBox = [busyNode(), { type: "Column", key: "body", gap: 12, crossAxisAlignment: "stretch", children: body }];
+  const page = { type: "SingleChildScrollView", key: "page", children: [
+    { type: "Column", key: "pageBody", gap: 12, crossAxisAlignment: "stretch", padding: { top: L.immersive ? 0 : 8, bottom: 16, start: pad, end: pad }, children: [
+      ...(L.immersive ? [{ type: "Spacer", key: "topGap", h: snap(L.top + 8) }] : []),
+      ...(tab === "dial" ? header : []),
+      ...bodyBox,
+    ] },
+  ] };
+  return {
+    type: "Scaffold",
+    ...(L.immersive ? { immersive: true } : { appBar: {
+      type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
+      leading: { type: "IconButton", key: "close", icon: "close", ...tw("Cerrar", "Close", "labelText"), onPressed: { go: { close: true } } },
+      ...tw("Kino Radio", "Kino Radio", "title"),
+    } }),
+    body: page,
+    bottomNavigationBar: { type: "NavigationBar", key: "nav", items: NAV, value: tab, onChanged: press("tab") },
+  };
 }
