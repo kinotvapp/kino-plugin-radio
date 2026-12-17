@@ -17,14 +17,27 @@ const HOUR = 3600 * 1000;
 
 // ---- 0. storage (safeSet) -------------------------------------------------------------------------------------
 
+// The caches give way first when storage is full; favorites, history and the session never do.
+const CACHE_KEYS = ["ctry1", "tags1", "srv1"];
+
 // A write that never throws: a full or refused storage must not break a call that already has its answer.
 function safeSet(key, value, ttlMs) {
-  try {
-    if (ttlMs) kino.storage.set(key, value, ttlMs);
-    else kino.storage.set(key, value);
-  } catch {
-    /* ignored on purpose */
+  for (let i = 0; i <= CACHE_KEYS.length; i++) {
+    try {
+      if (ttlMs) kino.storage.set(key, value, ttlMs);
+      else kino.storage.set(key, value);
+      return true;
+    } catch (e) {
+      const victim = e && e.code === "too_large" ? CACHE_KEYS.filter((k) => k !== key)[i] : null;
+      if (!victim) return false;
+      try {
+        kino.storage.remove(victim);
+      } catch {
+        return false;
+      }
+    }
   }
+  return false;
 }
 
 function readJson(key) {
@@ -207,9 +220,9 @@ function itemOf(station, kind = PLAY_KIND) {
   return item;
 }
 
-// The person's favorite stations, newest first. Task 5 (memory) fills this in; until then there are none.
+// The person's favorite stations, newest first. From memory (section 6).
 async function favoriteStations() {
-  return [];
+  return favList();
 }
 
 export async function search(query) {
@@ -332,8 +345,113 @@ export async function liveSearch({ query } = {}) {
   if (!q) return { items: [] };
   return { items: (await searchStations(q, { countrycode: countryOf(kino.config, kino.lang) })).map(channelOf) };
 }
-export async function upNext() {
-  return { tracks: [] };
+// ---- 6. memory ------------------------------------------------------------------------------------------------
+
+const FAV_MAX = 200;
+const HIST_MAX = 20;
+const PENDING_MAX = 200;
+const isStation = (x) => x && typeof x === "object" && typeof x.uuid === "string" && x.uuid && typeof x.name === "string";
+
+function listOf(key) {
+  const v = readJson(key);
+  return Array.isArray(v) ? v.filter(isStation) : [];
+}
+
+const favList = () => listOf("fav1");
+const isFav = (uuid) => favList().some((s) => s.uuid === uuid);
+
+function favAdd(station) {
+  if (!isStation(station)) return;
+  safeSet("fav1", JSON.stringify([station, ...favList().filter((s) => s.uuid !== station.uuid)].slice(0, FAV_MAX)));
+}
+
+function favRemove(uuid) {
+  safeSet("fav1", JSON.stringify(favList().filter((s) => s.uuid !== uuid)));
+}
+
+const historyList = () => listOf("hist1");
+
+function recordPlayed(station) {
+  if (!isStation(station)) return;
+  safeSet("hist1", JSON.stringify([station, ...historyList().filter((s) => s.uuid !== station.uuid)].slice(0, HIST_MAX)));
+}
+
+function startSession(s) {
+  if (!s) return;
+  const out = {
+    kind: s.kind === "radio" ? "radio" : "list",
+    uuids: (Array.isArray(s.uuids) ? s.uuids : []).slice(-PENDING_MAX),
+    pending: (Array.isArray(s.pending) ? s.pending : []).filter(isStation).slice(0, PENDING_MAX),
+    at: s.at,
+  };
+  if (s.seed) out.seed = s.seed;
+  safeSet("sess1", JSON.stringify(out));
+}
+
+function readSession() {
+  const s = readJson("sess1");
+  return s && typeof s === "object" && Array.isArray(s.uuids) && Array.isArray(s.pending) ? s : null;
+}
+
+const pinAsked = () => readJson("pin1") === 1;
+const setPinAsked = () => safeSet("pin1", "1");
+
+export { favAdd, favRemove, favList, isFav, recordPlayed, historyList, startSession, readSession, pinAsked, setPinAsked };
+
+// ---- 7. queue (upNext, playerEvent) ---------------------------------------------------------------------------
+
+const UPNEXT_MAX = 50;
+
+const entryOf = (station) => {
+  const it = itemOf(station);
+  const e = { ref: it.ref, title: it.title };
+  if (it.artist) e.artist = it.artist;
+  if (it.poster) e.still = it.poster;
+  return e;
+};
+
+// What plays when the queue runs out. The saved session counts only when `current` is one of its stations, so an old
+// list never comes back on its own.
+export async function upNext({ current } = {}) {
+  try {
+    const uuid = uuidOf(current && current.ref);
+    if (!uuid) return { tracks: [] };
+    const s = readSession();
+    const mine = !!s && s.uuids.includes(uuid);
+    const deliver = (stations, session) => {
+      startSession({ ...session, uuids: [...session.uuids, ...stations.map((x) => x.uuid)] });
+      return { tracks: stations.map(entryOf) };
+    };
+    if (mine && s.pending.length) return deliver(s.pending.slice(0, UPNEXT_MAX), { ...s, pending: s.pending.slice(UPNEXT_MAX) });
+    if (kino.config.get("autoplay") === false) return { tracks: [] };
+    const { station } = await rawByUuid(uuid);
+    const skip = new Set([uuid, ...(mine ? s.uuids : []), ...historyList().map((h) => h.uuid)]);
+    const similar = (await topStations({ countrycode: station.countrycode || undefined, tag: station.tags[0], limit: 60 })).filter((x) => !skip.has(x.uuid));
+    if (!similar.length) return { tracks: [] };
+    return deliver(similar.slice(0, UPNEXT_MAX), { kind: "radio", uuids: mine ? s.uuids : [uuid], pending: [], seed: uuid, at: Date.now() });
+  } catch (e) {
+    kino.log("upNext failed: " + (e && e.message));
+    return { tracks: [] };
+  }
+}
+
+// Only a changed track matters; st: and live: are the same station. Never throws.
+export async function playerEvent(event) {
+  try {
+    const track = event && event.type === "trackChanged" ? event.track : null;
+    const uuid = track && uuidOf(track.ref);
+    if (!uuid) return null;
+    let station;
+    try {
+      station = (await rawByUuid(uuid)).station;
+    } catch {
+      station = { uuid, name: String(track.title || uuid), tags: [], countrycode: "", hls: false, votes: 0, clicks: 0 };
+    }
+    recordPlayed(station);
+  } catch (e) {
+    kino.log("playerEvent failed: " + (e && e.message));
+  }
+  return null;
 }
 export async function screenEvent() {
   return null;
