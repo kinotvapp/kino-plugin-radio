@@ -223,3 +223,74 @@ test("fav and unfav save and carry a state patch; favorites and search tabs draw
   for (const lang of ["es", "en"]) assert.deepEqual((await t.draw({ lang, state: state(q.answer.state) })).dropped, []);
   assert.equal((await t.send("tab", { arg: "explore", state: s })).answer.state.tab, "explore");
 });
+
+// ---- Task 7: Explorar, Favoritas, Buscar y TV ----
+const TV = { device: "tv" };
+const TVF = { device: "tv", caps: ["focusDetails"] };
+
+test("every tab draws on a phone, immersive, a tablet and a TV, in es and en, with nothing dropped", async () => {
+  const t = await setup();
+  const opened = (await t.send("open")).answer.state;
+  await t.send("fav", { arg: U(2), state: state(opened) });
+  const ex = (await t.send("tab", { arg: "explore", state: state(opened) })).answer.state;
+  const q = (await t.send("search", { arg: "radio", state: state(opened) })).answer.state;
+  for (const over of [{}, IMMERSIVE, { device: "tablet" }, TV, TVF]) {
+    for (const lang of ["es", "en"]) {
+      for (const tab of ["dial", "explore", "favs", "search"]) {
+        const r = await t.draw({ ...over, lang, state: state({ ...opened, ...ex, ...q, tab }) });
+        assert.deepEqual(r.dropped, [], `${tab} ${lang} ${JSON.stringify(over)}`);
+      }
+    }
+  }
+});
+
+test("explore loads 50, and Cargar más pages with offset, deduped and capped", async () => {
+  const t = await setup({ stations: many(60) });
+  const opened = (await t.send("open")).answer.state;
+  const ex = await t.send("tab", { arg: "explore", state: state(opened) });
+  assert.deepEqual(ex.dropped, []);
+  assert.equal(ex.answer.state.tab, "explore");
+  assert.ok(ex.answer.state.explore.list.length >= 1);
+  assert.ok(t.radio.asked.some((u) => u.includes("limit=50") && u.includes("offset=0")));
+  const more = await t.send("more", { state: state({ ...opened, ...ex.answer.state }) });
+  assert.deepEqual(more.dropped, []);
+  assert.ok(t.radio.asked.some((u) => u.includes("offset=50")));
+  assert.ok(more.answer.state.explore.list.length <= 200);
+  assert.equal(new Set(more.answer.state.explore.list.map((s) => s.uuid)).size, more.answer.state.explore.list.length);
+  assert.ok(has((await t.draw({ state: state({ ...opened, ...ex.answer.state }) })).tree, /Cargar más/));
+  const g = await t.send("genre", { arg: "salsa", state: state({ ...opened, ...ex.answer.state }) });
+  assert.equal(g.answer.state.explore.genre, "salsa");
+  assert.equal(g.answer.state.genre, undefined, "the dial's genre is untouched");
+});
+
+test("search with nothing in the country looks worldwide; nothing anywhere is friendly", async () => {
+  const stations = many(3);
+  const radio = fakeRadio({ stations });
+  const inner = radio.fetchImpl;
+  const t = await setup({ stations });
+  const { kino } = createKino(manifest, { config: {}, lang: "es-CO", fetchImpl: async (u, i) => (String(u).includes("countrycode=") && String(u).includes("name=") ? new Response("[]", { headers: { "content-type": "application/json" } }) : inner(u, i)) });
+  globalThis.kino = kino;
+  const { plugin } = await loadPlugin(join(root, "plugin.js"), kino);
+  const r = await kitScreenCall.run({ press: true, tick: false }, () => plugin.screenEvent(fakeScreenEvent("search", { arg: "radio" })));
+  assert.equal(r.state.results.list.length, 3);
+  assert.equal(r.state.results.world, true);
+  assert.ok(radio.asked.some((u) => u.includes("name=radio") && !u.includes("countrycode=")));
+  const none = await setup({ stations: [] });
+  const n = await none.send("search", { arg: "zzz" });
+  assert.deepEqual(n.dropped, []);
+  assert.deepEqual(n.answer.state.results.list, []);
+  assert.ok(has((await none.draw({ lang: "en", state: state(n.answer.state) })).tree, /No results/));
+});
+
+test("the TV has tabs on top, no bottom bar, no close corner, no pin card; cards carry focusData only with focusDetails", async () => {
+  const t = await setup();
+  const opened = (await t.send("open")).answer.state;
+  const plain = await t.draw({ ...TV, state: state(opened) });
+  assert.ok(!plain.tree.bottomNavigationBar && !plain.tree.appBar);
+  assert.ok(!has(plain.tree, /"close"/) && !has(plain.tree, /pantalla de inicio/));
+  assert.equal(find(plain.tree, (n) => n.type === "tabs" || n.type === "TabBar").length, 1);
+  assert.ok(find(plain.tree, (n) => n.type === "title-card" || n.type === "titleCard").length >= 1);
+  assert.ok(!has(plain.tree, /focusData|focusSlot/));
+  assert.ok(has((await t.draw({ ...TVF, state: state(opened) })).tree, /focusData|focusSlot|focus/i));
+  assert.equal(find((await t.draw({ ...TV, state: state(opened) })).tree, (n) => n.type === "slider" || n.type === "Slider").length, 1);
+});

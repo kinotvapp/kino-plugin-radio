@@ -473,7 +473,7 @@ function look(c) {
   const insets = c.insets && typeof c.insets === "object" ? c.insets : {};
   const caps = Array.isArray(c.caps) ? c.caps : [];
   const tv = c.device === "tv";
-  return { tv, immersive: caps.includes("immersive") && !tv, top: dp(insets.top) };
+  return { tv, focus: tv && caps.includes("focusDetails"), immersive: caps.includes("immersive") && !tv, top: dp(insets.top) };
 }
 
 const slim = (s) => {
@@ -526,7 +526,7 @@ async function loadDial(cc, genre, tags) {
       genres = FALLBACK_TAGS;
     }
   }
-  return { cc, genre: genre || "", tags: genres, dial: list, sel: 0, results: null, error: false };
+  return { cc, genre: genre || "", tags: genres, dial: list, sel: 0, results: null, explore: null, error: false };
 }
 
 async function openDial(state, cc, genre) {
@@ -538,10 +538,30 @@ async function openDial(state, cc, genre) {
   }
 }
 
+// Explorar: pages of 50 (offset in the state), deduped, at most EXPLORE_MAX held so the state stays small.
+const EXPLORE_PAGE = 50;
+const EXPLORE_MAX = 200;
+async function loadExplore(cc, genre, prev) {
+  const offset = prev ? prev.offset : 0;
+  const page = (await topStations({ countrycode: cc, tag: genre || undefined, limit: EXPLORE_PAGE, offset })).map(slim);
+  const seen = new Set(prev ? prev.list.map((s) => s.uuid) : []);
+  const list = [...(prev ? prev.list : []), ...page.filter((s) => !seen.has(s.uuid) && seen.add(s.uuid))].slice(0, EXPLORE_MAX);
+  return { genre: genre || "", list, offset: offset + EXPLORE_PAGE, more: page.length > 0 && offset + EXPLORE_PAGE < EXPLORE_MAX };
+}
+async function openExplore(state, genre, prev) {
+  try {
+    return { state: { tab: "explore", explore: await loadExplore(ccOf(state), genre, prev) } };
+  } catch (e) {
+    kino.log("explore failed: " + (e && e.message));
+    return { state: { tab: "explore", explore: { genre: genre || "", list: prev ? prev.list : [], offset: prev ? prev.offset : 0, more: false, error: true } } };
+  }
+}
+
 const typedText = (e) => String(e.value || e.arg || (e.state && e.state.inputs && e.state.inputs.q) || "").replace(/\s+/g, " ").trim().slice(0, 200);
 
 function listOfName(state, name) {
   if (name === "dial" || name === "top") return Array.isArray(state.dial) ? state.dial : [];
+  if (name === "explore") return state.explore && Array.isArray(state.explore.list) ? state.explore.list : [];
   if (name === "results") return state.results && Array.isArray(state.results.list) ? state.results.list : [];
   if (name === "favs") return favList();
   if (name === "live") {
@@ -551,7 +571,7 @@ function listOfName(state, name) {
   return [];
 }
 
-const stationIn = (state, uuid) => [...(state.dial || []), ...((state.results && state.results.list) || []), ...favList()].find((s) => s && s.uuid === uuid) || null;
+const stationIn = (state, uuid) => [...(state.dial || []), ...((state.explore && state.explore.list) || []), ...((state.results && state.results.list) || []), ...favList()].find((s) => s && s.uuid === uuid) || null;
 
 // A list from station i on: the saved session `upNext` reads when the queue runs out, and the station itself.
 function playFrom(list, i) {
@@ -562,7 +582,7 @@ function playFrom(list, i) {
   return { go: { play: { ref: it.ref, kind: PLAY_KIND, ...(ID_OK.test(s.uuid) ? { id: s.uuid } : {}), title: s.name } } };
 }
 
-const BUSY_EVENTS = ["open", "retry", "tab", "genre", "country", "search"];
+const BUSY_EVENTS = ["open", "retry", "tab", "genre", "country", "search", "more"];
 
 // The events that do network work: whatever they answer (even nothing) hides the skeleton their press showed.
 export async function screenEvent(ev) {
@@ -583,10 +603,16 @@ async function handleEvent(ev) {
   switch (e.name) {
     case "open":
     case "retry":
+      if (state.tab === "explore" && state.explore && state.explore.error) return openExplore(state, state.explore.genre, state.explore.list.length ? state.explore : null);
       return openDial(state, ccOf(state), state.error ? "" : state.genre);
     case "tab": {
       const id = e.arg || e.value;
-      return SCREEN_TABS.includes(id) ? { state: { tab: id } } : null;
+      if (!SCREEN_TABS.includes(id)) return null;
+      return id === "explore" && !state.explore ? openExplore(state, "") : { state: { tab: id } };
+    }
+    case "more": {
+      const ex = state.explore;
+      return ex && ex.more ? openExplore(state, ex.genre, ex) : null;
     }
     case "dial": {
       const n = Array.isArray(state.dial) ? state.dial.length : 0;
@@ -603,6 +629,7 @@ async function handleEvent(ev) {
     }
     case "genre": {
       const g = String(e.arg || e.value || "");
+      if (state.tab === "explore") return openExplore(state, g === "all" ? "" : g);
       return openDial(state, ccOf(state), g === "all" ? "" : g);
     }
     case "country": {
@@ -614,15 +641,19 @@ async function handleEvent(ev) {
         return { menu: { title: "País", titleEn: "Country", items } };
       }
       if (cc !== "auto" && !COUNTRY_CODES.includes(cc)) return null;
-      const r = await openDial({ ...state, tab: state.tab }, cc === "auto" ? SCREEN_CC_AUTO() : cc, "");
+      const real = cc === "auto" ? SCREEN_CC_AUTO() : cc;
+      const r = await openDial({ ...state, tab: state.tab }, real, "");
+      if (state.tab === "explore") r.state = { ...r.state, ...(await openExplore({ cc: real }, "")).state };
       return { ...r, config: { country: cc } };
     }
     case "search": {
       const text = typedText(e);
       if (!text) return null;
       try {
-        const list = (await searchStations(text, { countrycode: ccOf(state) })).slice(0, DIAL_SIZE).map(slim);
-        return { state: { tab: "search", results: { q: text, list } } };
+        let list = (await searchStations(text, { countrycode: ccOf(state) })).slice(0, 40).map(slim);
+        const world = !list.length;
+        if (world) list = (await searchStations(text)).slice(0, 40).map(slim);
+        return { state: { tab: "search", results: { q: text, list, ...(world && list.length ? { world: true } : {}) } } };
       } catch (err) {
         kino.log("search failed: " + (err && err.message));
         return { state: { tab: "search", results: { q: text, list: [], failed: true } } };
@@ -679,14 +710,30 @@ const favButton = (key, s) => (isFav(s.uuid)
   ? { type: "IconButton", key, icon: "check", ...tw("Quitar de favoritas", "Remove from favorites", "labelText"), onPressed: { event: "unfav", arg: s.uuid } }
   : { type: "IconButton", key, icon: "heart", ...tw("Guardar en favoritas", "Save to favorites", "labelText"), onPressed: { event: "fav", arg: s.uuid } });
 
-function stationRows(prefix, list, listName) {
+// On a TV the stations are Kino title cards in rows of 6 (the D-pad walks them); a long press saves or removes one.
+function stationCards(prefix, list, listName, L) {
+  const rows = [];
+  for (let r = 0; r < list.length; r += 6) {
+    rows.push({ type: "SingleChildScrollView", key: `${prefix}-rail-${r / 6}`, direction: "horizontal", gap: 16, children: list.slice(r, r + 6).map((s, j) => {
+      const i = r + j;
+      const item = { id: ID_OK.test(s.uuid) ? s.uuid : `st${i}`, ref: "st:" + s.uuid, title: s.name, kind: "music" };
+      if (typeof s.logo === "string" && /^https:\/\//i.test(s.logo)) item.poster = s.logo;
+      return { type: "titleCard", key: `${prefix}-card-${i}`, size: "medium", item, onTap: { event: "play", arg: `${listName}:${i}` }, onLongPress: { event: isFav(s.uuid) ? "unfav" : "fav", arg: s.uuid },
+        ...(L.focus ? { focusData: { ...tw(s.name, s.name, "title"), ...tw(subOf(s), subOf(s), "subtitle") } } : {}) };
+    }) });
+  }
+  return rows;
+}
+
+function stationRows(prefix, list, listName, L = {}) {
+  if (L.tv) return stationCards(prefix, list, listName, L);
   return list.map((s, i) => ({ type: "Row", key: `${prefix}-${i}`, crossAxisAlignment: "center", children: [
     { type: "ListTile", key: `${prefix}-tile-${i}`, flex: 1, title: s.name, subtitle: subOf(s) || undefined, leading: avatar(`${prefix}-av-${i}`, s), onTap: { event: "play", arg: `${listName}:${i}` } },
     favButton(`${prefix}-fav-${i}`, s),
   ] }));
 }
 
-const genreChips = (state) => ({ type: "Chips", key: "genre", value: state.genre || "all", onChanged: press("genre"), options: [
+const genreChips = (state, genre = state.genre) => ({ type: "Chips", key: "genre", value: genre || "all", onChanged: press("genre"), options: [
   { value: "all", label: "Todas", labelEn: "All" },
   ...(state.tags || []).map((g) => ({ value: g, label: g[0].toUpperCase() + g.slice(1) })),
 ] });
@@ -736,26 +783,34 @@ function dialBody(state, L) {
     dialCard(state),
     genreChips(state),
     heading("topTitle", "Las más escuchadas", "Most listened"),
-    ...stationRows("top", state.dial.slice(0, TOP_SIZE), "dial"),
+    ...stationRows("top", state.dial.slice(0, TOP_SIZE), "dial", L),
     ...(!L.tv && !pinAsked() ? [pinInvite()] : []),
   ].filter(Boolean);
 }
 const genreChipsIf = (state) => (state.genre ? genreChips(state) : null);
 
-function exploreBody(state) {
-  if (state.error) return [retryCard()];
-  if (!Array.isArray(state.dial)) return [skeletons()];
-  return [heading("exploreTitle", "Explorar", "Explore"), genreChips(state), ...(state.dial.length ? stationRows("ex", state.dial, "dial") : [emptyCard(state.genre)])];
+function exploreBody(state, L) {
+  const ex = state.explore;
+  const title = heading("exploreTitle", "Explorar", "Explore");
+  if (!ex) return [title, skeletons()];
+  const chips = genreChips(state, ex.genre);
+  if (ex.error && !ex.list.length) return [title, chips, retryCard()];
+  return [
+    title, chips,
+    ...(ex.list.length ? stationRows("ex", ex.list, "explore", L) : [emptyCard(ex.genre)]),
+    ...(ex.error ? [retryCard()] : []),
+    ...(ex.more ? [{ type: "Button", key: "exMore", variant: "secondary", icon: "expand_more", ...tw("Cargar más", "Load more", "labelText"), onPressed: press("more") }] : []),
+  ];
 }
 
-function favsBody() {
+function favsBody(L) {
   const list = favList();
   const title = heading("favsTitle", "Favoritas", "Favorites");
   if (!list.length) return [title, { type: "emptyState", key: "favsEmpty", icon: "heart", ...tw("Aún no tienes favoritas", "No favorites yet", "title"), ...tw("Toca el corazón de una emisora para guardarla.", "Tap a station's heart to save it.") }];
-  return [title, ...stationRows("fav", list, "favs")];
+  return [title, ...stationRows("fav", list, "favs", L)];
 }
 
-function searchBody(state) {
+function searchBody(state, L) {
   const r = state.results;
   const out = [
     heading("searchTitle", "Buscar", "Search"),
@@ -763,7 +818,10 @@ function searchBody(state) {
   ];
   if (!r) return out;
   if (r.failed) return [...out, retryCard()];
-  return [...out, ...(r.list.length ? stationRows("res", r.list, "results") : [{ type: "emptyState", key: "noResults", icon: "search", ...tw("Sin resultados", "No results", "title"), ...tw("Prueba con otro nombre.", "Try another name.") }])];
+  if (!r.list.length) return [...out, { type: "emptyState", key: "noResults", icon: "search", ...tw("Sin resultados", "No results", "title"), ...tw("Prueba con otro nombre.", "Try another name.") }];
+  return [...out,
+    ...(r.world ? [{ type: "Text", key: "worldNote", style: "caption", color: "muted", ...tw("No hay en tu país; estas son de todo el mundo.", "None in your country; these are from around the world.") }] : []),
+    ...stationRows("res", r.list, "results", L)];
 }
 
 const NAV = [
@@ -785,17 +843,32 @@ export async function screen(c) {
       { type: "TextButton", key: "country", icon: "language", labelText: countryName(cc), labelTextEn: countryName(cc), onPressed: press("country") },
     ] },
   ];
-  const body = tab === "dial" ? dialBody(state, L) : tab === "explore" ? exploreBody(state) : tab === "favs" ? favsBody() : searchBody(state);
+  const body = tab === "dial" ? dialBody(state, L) : tab === "explore" ? exploreBody(state, L) : tab === "favs" ? favsBody(L) : searchBody(state, L);
   const pad = L.tv ? 48 : 16;
   // Hidden until a press that loads shows it at once (BUSY); every answer of those events hides it again (LOADED).
   const bodyBox = [busyNode(), { type: "Column", key: "body", gap: 12, crossAxisAlignment: "stretch", children: body }];
-  const page = { type: "SingleChildScrollView", key: "page", children: [
+  const page = { type: "SingleChildScrollView", key: "page", ...(L.tv ? { flex: 1 } : {}), children: [
     { type: "Column", key: "pageBody", gap: 12, crossAxisAlignment: "stretch", padding: { top: L.immersive ? 0 : 8, bottom: 16, start: pad, end: pad }, children: [
       ...(L.immersive ? [{ type: "Spacer", key: "topGap", h: snap(L.top + 8) }] : []),
-      ...(tab === "dial" ? header : []),
+      ...(tab === "dial" || tab === "explore" ? (tab === "dial" ? header : header.slice(1)) : []),
       ...bodyBox,
     ] },
   ] };
+  // The TV: the sections are tabs on top (the D-pad walks them); nothing in the close corner, no bottom bar.
+  if (L.tv) return {
+    type: "Scaffold",
+    body: { type: "Column", key: "tvPage", crossAxisAlignment: "stretch", children: [
+      { type: "Row", key: "tvNav", gap: 8, crossAxisAlignment: "center", padding: { top: 8, bottom: 0, start: 48, end: 48 }, children: [
+        { type: "Text", key: "tvName", style: "h4", maxLines: 1, text: "Kino Radio" },
+        { type: "TabBar", key: "tvTabs", flex: 1, divider: false, value: tab, onChanged: press("tab"), tabs: NAV.map((n) => ({ value: n.key, label: n.label, labelEn: n.labelEn })) },
+      ] },
+      ...(L.focus ? [{ type: "Column", key: "tvFocus", padding: { top: 0, bottom: 0, start: 48, end: 48 }, children: [
+        { type: "Text", key: "focusTitle", style: "h3", bold: true, maxLines: 1, focusSlot: "title", text: "Kino Radio" },
+        { type: "Text", key: "focusSub", color: "muted", maxLines: 1, focusSlot: "subtitle", ...tw("Radios del mundo, en vivo", "Live radio from around the world") },
+      ] }] : []),
+      page,
+    ] },
+  };
   return {
     type: "Scaffold",
     ...(L.immersive ? { immersive: true } : { appBar: {
