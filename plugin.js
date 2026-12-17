@@ -129,7 +129,17 @@ function t(key, vars) {
 const FALLBACK_TAGS = ["salsa", "vallenato", "rock", "pop", "news", "classical", "jazz", "reggaeton"];
 
 // The genres a station's tag can name. Radio Browser sorts tags alphabetically, so tags[0] is often a frequency, city or network.
-const GENRES = new Set(["news", "talk", "sports", "salsa", "vallenato", "rock", "pop", "jazz", "classical", "reggaeton", "cumbia", "merengue", "bachata", "tropical", "latin", "electronic", "hiphop", "hip hop", "oldies", "christian", "folk", "country", "blues", "reggae", "rumba", "ranchera", "regional mexican", "dance", "house", "techno", "metal", "punk", "indie", "alternative", "r&b", "soul", "funk", "gospel", "religion", "culture", "world", "tango", "bolero", "mariachi", "norteña", "banda", "urbano", "latin pop", "adult contemporary", "hits", "top 40", "variety", "classic rock", "lounge", "chillout", "ambient", "kids", "education", "public radio"]);
+const GENRE_LABELS = Object.fromEntries([
+  ["news","Noticias","News"],["talk","Charla","Talk"],["sports","Deportes","Sports"],["salsa","Salsa","Salsa"],["vallenato","Vallenato","Vallenato"],["rock","Rock","Rock"],["pop","Pop","Pop"],["jazz","Jazz","Jazz"],["classical","Clásica","Classical"],["reggaeton","Reggaetón","Reggaeton"],["cumbia","Cumbia","Cumbia"],["merengue","Merengue","Merengue"],["bachata","Bachata","Bachata"],["tropical","Tropical","Tropical"],["latin","Latina","Latin"],["electronic","Electrónica","Electronic"],["hiphop","Hip hop","Hip hop"],["hip hop","Hip hop","Hip hop"],["oldies","Clásicos","Oldies"],["christian","Cristiana","Christian"],["folk","Folk","Folk"],["country","Country","Country"],["blues","Blues","Blues"],["reggae","Reggae","Reggae"],["rumba","Rumba","Rumba"],["ranchera","Ranchera","Ranchera"],["regional mexican","Regional mexicano","Regional Mexican"],["dance","Dance","Dance"],["house","House","House"],["techno","Techno","Techno"],["metal","Metal","Metal"],["punk","Punk","Punk"],["indie","Indie","Indie"],["alternative","Alternativa","Alternative"],["r&b","R&B","R&B"],["soul","Soul","Soul"],["funk","Funk","Funk"],["gospel","Góspel","Gospel"],["religion","Religiosa","Religion"],["culture","Cultura","Culture"],["world","Música del mundo","World"],["tango","Tango","Tango"],["bolero","Bolero","Bolero"],["mariachi","Mariachi","Mariachi"],["norte\u00f1a","Norteña","Norteña"],["banda","Banda","Banda"],["urbano","Urbano","Urban"],["latin pop","Pop latino","Latin pop"],["adult contemporary","Adulto contemporáneo","Adult contemporary"],["hits","Éxitos","Hits"],["top 40","Top 40","Top 40"],["variety","Variada","Variety"],["classic rock","Rock clásico","Classic rock"],["lounge","Lounge","Lounge"],["chillout","Chillout","Chillout"],["ambient","Ambiental","Ambient"],["kids","Infantil","Kids"],["education","Educativa","Education"],["public radio","Radio pública","Public radio"],
+].map(([k, es, en]) => [k, { es, en }]));
+const GENRES = new Set(Object.keys(GENRE_LABELS));
+const isEs = () => String(kino.lang || "").toLowerCase().startsWith("es");
+
+// A genre as the person reads it, in the language of the app; the query keeps the raw tag.
+function genreLabel(tag) {
+  const l = GENRE_LABELS[tag];
+  return l ? l[isEs() ? "es" : "en"] : tag ? tag[0].toUpperCase() + tag.slice(1) : "";
+}
 
 // The first tag that is a known genre, or "". The known list is the only source of genres.
 const pickGenre = (tags) => (tags || []).find((g) => GENRES.has(g)) || "";
@@ -223,7 +233,7 @@ function countryName(cc) {
 // A Station as a Kino item: "genre · city or country". The same station is st:<uuid> here and live:<uuid> in channels.
 function itemOf(station, kind = PLAY_KIND) {
   const g = pickGenre(station.tags);
-  const genre = g ? g[0].toUpperCase() + g.slice(1) : "";
+  const genre = genreLabel(g);
   const place = station.state || station.countrycode;
   const item = { id: station.uuid, ref: (kind === "live" ? "live:" : "st:") + station.uuid, kind, title: station.name };
   const artist = [genre, place].filter(Boolean).join(" · ");
@@ -309,7 +319,7 @@ export async function resolve(ref) {
   return mime ? { url, mime } : { url };
 }
 
-export { PLAY_KIND, setPlayKind, itemOf, favoriteStations };
+export { PLAY_KIND, setPlayKind, itemOf, favoriteStations, genreLabel, GENRE_LABELS, FALLBACK_TAGS };
 
 // ---- 5. channels (the En vivo tab) ----------------------------------------------------------------------------
 
@@ -338,7 +348,7 @@ export async function liveCategories() {
   const cats = [{ id: "top", title: t("catTop"), genre: "musica" }];
   for (const tag of await countryTags(countryOf(kino.config, kino.lang))) {
     const id = tagId(tag);
-    if (id && CAT_ID_OK.test(id)) cats.push({ id, title: tag[0].toUpperCase() + tag.slice(1) });
+    if (id && CAT_ID_OK.test(id)) cats.push({ id, title: genreLabel(tag) });
   }
   return cats;
 }
@@ -499,7 +509,7 @@ const slim = (s) => {
   if (typeof s.logo === "string" && s.logo.length <= 300) out.logo = s.logo;
   return out;
 };
-const genreOf = (s) => (s.tags && s.tags[0] ? s.tags[0][0].toUpperCase() + s.tags[0].slice(1) : "");
+const genreOf = (s) => genreLabel(s.tags && s.tags[0]);
 const subOf = (s) => [genreOf(s), s.state].filter(Boolean).join(" · ");
 const initials = (name) => (String(name).match(/[\p{L}\p{N}]+/gu) || []).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 
@@ -762,7 +772,7 @@ function stationRows(prefix, list, listName, L = {}) {
 
 const genreChips = (state, genre = state.genre) => ({ type: "Chips", key: "genre", value: genre || "all", onChanged: press("genre"), options: [
   { value: "all", label: "Todas", labelEn: "All" },
-  ...(state.tags || []).map((g) => ({ value: g, label: g[0].toUpperCase() + g.slice(1) })),
+  ...(state.tags || []).map((g) => ({ value: g, label: GENRE_LABELS[g] ? GENRE_LABELS[g].es : genreLabel(g), labelEn: GENRE_LABELS[g] ? GENRE_LABELS[g].en : genreLabel(g) })),
 ] });
 
 function liveCard(state) {

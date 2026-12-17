@@ -87,7 +87,7 @@ test("search: items of the play kind, type only a hint; checked", async () => {
 test("genre: the first known genre tag, never a frequency or a place", async () => {
   const p = await plugin({ fetchImpl: fakeRadio().fetchImpl });
   const art = (tags, o = {}) => p.itemOf(p.stationOf(raw(1, { tags, ...o }))).artist;
-  assert.equal(art("100.9 fm,news"), "News · Bogotá");
+  assert.equal(art("100.9 fm,news"), "Noticias · Bogotá");
   assert.equal(art("88.1,acir"), "Bogotá");
   assert.equal(art("armenian,bogotá,salsa"), "Salsa · Bogotá");
 });
@@ -100,4 +100,14 @@ test("Kino's own search falls back to worldwide when the country has none", asyn
   const out = await p.search("radio");
   assert.equal(out.items.length, 3);
   assert.ok(f.asked.some((u) => u.includes("name=radio") && !u.includes("countrycode=")));
+});
+
+test("genre names read in the app's language", async () => {
+  const f = fakeRadio();
+  for (const [lang, news] of [["es-CO", "Noticias"], ["en-US", "News"]]) {
+    const p = await plugin({ fetchImpl: f.fetchImpl, lang });
+    assert.equal(p.genreLabel("news"), news);
+    assert.equal(p.itemOf(p.stationOf(raw(1, { tags: "88.1,news" }))).artist, news + " · Bogotá");
+    for (const g of p.GENRE_LABELS ? Object.keys(p.GENRE_LABELS) : []) assert.ok(p.GENRE_LABELS[g].es && p.GENRE_LABELS[g].en, g);
+  }
 });

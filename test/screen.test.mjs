@@ -357,5 +357,17 @@ test("EN VIVO shows the place of a history station even when the state is empty"
   const t = await setup();
   t.kino.storage.set("hist1", JSON.stringify([{ uuid: U(1), name: "Hist", tags: ["news"], countrycode: "CO", hls: false, votes: 0, clicks: 0 }]));
   const d = await t.draw({ state: state({ tab: "dial", dial: [{ uuid: U(2), name: "Radio 2", tags: [] }], cc: "CO" }) });
-  assert.ok(has(d.tree, /News · CO/));
+  assert.ok(has(d.tree, /Noticias · CO/));
+});
+
+test("genre chips and rows read Noticias in es and News in en", async () => {
+  const t = await setup({ stations: many(5).map((r) => ({ ...r, tags: "88.1,news" })) });
+  const opened = (await t.send("open")).answer.state;
+  assert.ok(opened.tags.includes("news"));
+  const es = await t.draw({ state: state(opened) });
+  const en = await t.draw({ lang: "en", state: state(opened) });
+  assert.ok(has(es.tree, /Noticias/) && !has(es.tree, /"News/));
+  assert.ok(has(en.tree, /News/));
+  const chips = (tree) => find(tree, (n) => n.type === "chips" || n.type === "Chips")[0];
+  assert.ok(has(chips(es.tree), /Noticias/) && has(chips(en.tree), /News/) && !has(chips(en.tree), /Noticias/));
 });
