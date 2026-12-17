@@ -285,14 +285,52 @@ export async function resolve(ref) {
 
 export { PLAY_KIND, itemOf, favoriteStations };
 
+// ---- 5. channels (the En vivo tab) ----------------------------------------------------------------------------
+
+TEXTS.es.catTop = "Más escuchadas";
+TEXTS.en.catTop = "Most listened";
+
+const CAT_ID_OK = /^[A-Za-z0-9._~-]{1,128}$/;
+// A genre as a category id: "tag-" + the tag with "%" as "~" (both allowed in ids); null when it does not fit.
+const tagId = (tag) => (tag.includes("~") ? null : "tag-" + encodeURIComponent(tag).replace(/%/g, "~"));
+const tagOfId = (id) => {
+  try {
+    return decodeURIComponent(id.slice(4).replace(/~/g, "%"));
+  } catch {
+    return null;
+  }
+};
+
+function channelOf(station) {
+  const it = itemOf(station, "live");
+  const ch = { id: it.id, ref: it.ref, title: it.title };
+  if (it.poster) ch.logo = it.poster;
+  return ch;
+}
+
 export async function liveCategories() {
-  return [];
+  const cats = [{ id: "top", title: t("catTop"), genre: "musica" }];
+  for (const tag of await countryTags(countryOf(kino.config, kino.lang))) {
+    const id = tagId(tag);
+    if (id && CAT_ID_OK.test(id)) cats.push({ id, title: tag[0].toUpperCase() + tag.slice(1) });
+  }
+  return cats;
 }
-export async function liveChannels() {
-  return { items: [] };
+
+export async function liveChannels({ categoryId, cursor } = {}) {
+  const id = String(categoryId || "");
+  const tag = id.startsWith("tag-") ? tagOfId(id) : null;
+  if (id !== "top" && !tag) throw kino.error("not_found", "unknown category " + id.slice(0, 40));
+  const page = Math.max(1, parseInt(cursor || "1", 10) || 1);
+  const list = await topStations({ countrycode: countryOf(kino.config, kino.lang), tag: tag || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
+  const items = list.map(channelOf);
+  return items.length >= 30 ? { items, next: String(page + 1) } : { items }; // a full page after the broken ones are dropped
 }
-export async function liveSearch() {
-  return { items: [] };
+
+export async function liveSearch({ query } = {}) {
+  const q = String(query || "").trim();
+  if (!q) return { items: [] };
+  return { items: (await searchStations(q, { countrycode: countryOf(kino.config, kino.lang) })).map(channelOf) };
 }
 export async function upNext() {
   return { tracks: [] };
