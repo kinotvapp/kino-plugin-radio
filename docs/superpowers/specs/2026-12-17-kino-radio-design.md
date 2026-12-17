@@ -28,6 +28,13 @@ plugins que hoy leen el HTML de sitios ajenos (Online Radio Box, Zeno FM).
    usuario: «las dos cosas»).
 4. Elegir **país** (por defecto, el que dice el idioma de Kino) y **género**, y **buscar** por nombre.
 5. Guardar **favoritas**. Con anterior/siguiente se salta a otra emisora de la lista desde donde se tocó.
+6. **Agregar Kino Radio a la pantalla de inicio de Android** (pedido del usuario, igual que FylmoTV y que Archive Music y
+   Archive Video):
+   - Solo en el celular y **una sola vez**, el Dial muestra una tarjeta «Agrega Kino Radio a tu pantalla de inicio» con
+     «Ahora no» y «Agregar».
+   - «Agregar» responde `go.addShortcut` y Android confirma.
+   - Cualquiera de los dos botones guarda `pin1` en `kino.storage`, y la tarjeta no vuelve a salir.
+   - Modelo: `C:\dev\kino-plugin-fylmotv\src\ui\home.js`, con `PIN_YES`, `PIN_NO`, `askPin` y `pinInvite`.
 
 ## No metas (por ahora)
 
@@ -173,6 +180,7 @@ Para la cara se consideraron tres opciones:
 ### Memoria (`kino.storage`)
 
 Las claves van versionadas:
+- `pin1`: si ya se preguntó por el acceso directo;
 - `srv1`: servidor elegido y su hora;
 - `fav1`: favoritas, máximo 200;
 - `hist1`: historial, máximo 20;
